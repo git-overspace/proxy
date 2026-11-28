@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"git.overspace/proxy"
+	"git.overspace/utils/lifecycle"
 	"git.overspace/utils/log"
 )
 
@@ -17,19 +19,25 @@ type runConfig struct {
 }
 
 // Run обслуживает HTTP-запросы до отмены контекста или ошибки сервера.
-func Run(ctx context.Context, cf configFactory, log log.Logger) error {
+func Run(ctx context.Context, cf configFactory, log log.Logger) (runErr error) {
 	// Получение проверенной и нормализованной конфигурации.
 	cfg, err := cf.runConfig()
 	if err != nil {
 		return fmt.Errorf("config: %v", err)
 	}
 
-	// Создание и настройка основного компонента приложения приложения
-	srv := http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, http.StatusText(http.StatusNotImplemented), http.StatusNotImplemented)
-		}),
+	// Создание и связывание основных компонентов приложения.
+	lifeCycle := lifecycle.New()
+	proxyHandler, err := proxy.New(cf.proxyConfig(), log)
+	if err != nil {
+		return fmt.Errorf("proxy: %v", err)
 	}
+	srv := http.Server{
+		Handler: proxyHandler,
+	}
+	defer func() {
+		runErr = errors.Join(runErr, lifeCycle.Close(&srv, proxyHandler))
+	}()
 
 	srvDone := make(chan error, 16)
 	// Запуск прослушивания на адресе в отдельной гороутине.
@@ -59,7 +67,7 @@ func Run(ctx context.Context, cf configFactory, log log.Logger) error {
 		log.Print("Shutting down ...")
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), cfg.shutdownTimeout)
 		defer shutdownCancel()
-		return srv.Shutdown(shutdownCtx)
+		return lifeCycle.Shutdown(shutdownCtx, &srv, proxyHandler)
 	}
 	return nil
 }
