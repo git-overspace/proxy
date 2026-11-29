@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	app "git.overspace/proxy/internal"
@@ -12,6 +13,8 @@ import (
 
 func main() {
 	cfg := app.Config{}
+	initFlags(filepath.Base(os.Args[0]))
+	applyFlags(&cfg)
 
 	// Работа приложения будет прерывается по сигналу.
 	signalCtx, cancelSignal := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

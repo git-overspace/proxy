@@ -1,11 +1,44 @@
-# Proxy
+# Прокси-компоненты OverSpace
 
-HTTP-прокси OverSpace. Публичный пакет обрабатывает запросы; HTTP-сервер и его жизненный цикл организует вызывающий код.
+Модуль `git.overspace/proxy` содержит прокси-компоненты, используемые в проекте OverSpace. На данный момент полностью реализован набор компонентов, позволяющий создать HTTP-proxy сервер: пересылка HTTP-запросов и туннели CONNECT.
 
-1. [Запуск приложения](./cmd/README.md).
-2. [Конфигурация и остановка приложения](./internal/README.md).
-3. [Пересылка HTTP](./forward/README.md).
-4. [Туннели CONNECT](./tunnel/README.md).
+Основное назначение модуля — использование в качестве библиотеки. Пакеты `git.overspace/proxy/internal` и `git.overspace/proxy/cmd` содержат простейшую реализацию HTTP-proxy сервера на её основе; это пример подключения компонентов, а не обязательная часть их использования.
+
+1. [Компонент пересылки HTTP](./forward/README.md).
+2. [Компонент туннелей CONNECT](./tunnel/README.md).
+3. [Устройство примера и управление остановкой](./internal/README.md).
+4. [Запуск, сборка и релизы примера overproxy](./cmd/README.md).
+
+## Использование в качестве библиотеки
+
+Импортируйте `git.overspace/proxy`, создайте обработчик через `proxy.New` и передайте его в свой `http.Server`:
+
+```go
+package main
+
+import (
+	"log"
+	"net/http"
+
+	"git.overspace/proxy"
+)
+
+func main() {
+	handler, err := proxy.New(&proxy.Config{}, log.Default())
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	defer handler.Close()
+
+	server := &http.Server{Addr: "127.0.0.1:8080", Handler: handler}
+	if err := server.ListenAndServe(); err != nil {
+		log.Print(err)
+	}
+}
+```
+
+Библиотека предоставляет обработчик запросов, но не запускает HTTP-сервер. Адрес прослушивания, сигналы и жизненный цикл сервера определяет ваше приложение. Порядок плавной и принудительной остановки показан в [описании примера](./internal/README.md#подключение-библиотеки-и-остановка).
 
 ## Публичный контракт
 
@@ -42,11 +75,11 @@ HTTP-прокси OverSpace. Публичный пакет обрабатыва�
 
 ## Проверка
 
-Из корня репозитория в составе workspace:
+Из корня репозитория модуля:
 
 ```sh
 go test -race -cover ./...
 go vet ./...
 ```
 
-Версия utils закреплена через GitHub-замену в [go.mod](./go.mod). Pseudo-version указывает на опубликованный commit с пакетом `lifecycle`; `go mod tidy` и самостоятельная сборка с `GOWORK=off` работают без локального замена пути.
+Версия Go и зависимости модуля заданы в [go.mod](./go.mod).
