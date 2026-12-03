@@ -30,7 +30,7 @@ func TestCloseStopsBothHandlersOnce(t *testing.T) {
 	first, second := errors.New("forward close failed"), errors.New("tunnel close failed")
 	forward := &stoppingHandler{closeErr: first}
 	connect := &stoppingHandler{closeErr: second}
-	h := &component{lifeCycle: lifecycle.New(), forwardHandler: forward, connectHandler: connect}
+	h := &component{forwardHandler: forward, connectHandler: connect}
 	for range 2 {
 		err := h.Close()
 		if !errors.Is(err, first) || !errors.Is(err, second) {
@@ -59,7 +59,7 @@ func TestShutdownErrorPolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			forward := &stoppingHandler{shutdownErr: tt.forward}
 			connect := &stoppingHandler{shutdownErr: tt.connect}
-			h := &component{lifeCycle: lifecycle.New(), forwardHandler: forward, connectHandler: connect}
+			h := &component{forwardHandler: forward, connectHandler: connect}
 			for range 2 {
 				err := h.Shutdown(t.Context())
 				if tt.want == nil && err != nil || tt.want != nil && !errors.Is(err, tt.want) {

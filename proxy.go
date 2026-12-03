@@ -40,7 +40,6 @@ func New(cf configFactory, log log.Logger) (Proxy, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	return &component{
-		lifeCycle:      lifecycle.New(),
 		connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleTimeout, cfg.proxyURL),
 		forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, cfg.proxyURL),
 		log:            log,

@@ -12,6 +12,8 @@ import (
 
 var flagAddress string
 var flagProxy string
+var flagConfig string
+var flagConfigSave bool
 
 // flagsUsage формирует вывод "подсказки".
 func flagsUsage(appName string) func() {
@@ -29,6 +31,8 @@ func flagsUsage(appName string) func() {
 func initFlags(appName string) {
 	flag.Usage = flagsUsage(appName)
 	flag.StringVar(&flagAddress, "addr", "[::1]:8080", "HTTP proxy listen address")
+	flag.StringVar(&flagConfig, "conf", "", "configuration file path")
+	flag.BoolVar(&flagConfigSave, "conf-save", true, "flag to save configuration file")
 	flag.StringVar(&flagProxy, "proxy", systemProxy(false), "upstream HTTP proxy URL")
 	flag.Lookup("proxy").DefValue = systemProxy(true)
 	flag.CommandLine.Parse(os.Args[1:])

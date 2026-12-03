@@ -260,7 +260,7 @@ func TestRunListenFailure(t *testing.T) {
 	const addressEnv = "OVERSPACE_TEST_OCCUPIED_ADDRESS"
 	if address := os.Getenv(addressEnv); address != "" {
 		err := Run(context.Background(), &Config{ListenAddress: address}, log.New(io.Discard, "", 0))
-		if err == nil || !strings.HasPrefix(err.Error(), "ingress: ") {
+		if err == nil || !strings.HasPrefix(err.Error(), "listen: ") {
 			t.Fatalf("Run() = %v, want listener error", err)
 		}
 		// Даём фоновой горутине завершиться после возврата ошибки.
