@@ -6,8 +6,7 @@ import (
 	"net/url"
 	"time"
 
-	"git.overspace/proxy/forward"
-	"git.overspace/proxy/tunnel"
+	"git.overspace/proxy/rules"
 	"git.overspace/utils/lifecycle"
 	"git.overspace/utils/log"
 )
@@ -23,13 +22,18 @@ type newConfig struct {
 	idleTimeout      time.Duration
 	keepAliveTimeout time.Duration
 	proxyURL         *url.URL
+	rules            map[string]action
+	defaultAction    action
+	selector         rules.Selector
 }
 
 type component struct {
-	lifeCycle      lifecycle.LifeCycle
-	connectHandler tunnel.TunnelHandler
-	forwardHandler forward.ForwardHandler
-	log            log.Logger
+	lifeCycle    lifecycle.LifeCycle
+	selector     rules.Selector
+	routes       map[string]route
+	defaultRoute route
+	resources    []lifecycle.Closable
+	log          log.Logger
 }
 
 // New создает экземпляр компонента, который подключенный в качестве обработчика запросов
@@ -39,9 +43,7 @@ func New(cf configFactory, log log.Logger) (Proxy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
-	return &component{
-		connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleTimeout, cfg.proxyURL),
-		forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, cfg.proxyURL),
-		log:            log,
-	}, nil
+	c := &component{selector: cfg.selector, log: log}
+	c.newRoutes(cfg)
+	return c, nil
 }

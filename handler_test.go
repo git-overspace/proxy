@@ -41,7 +41,7 @@ func TestServeHTTPRouting(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			forward, connect := &recordingHandler{}, &recordingHandler{}
-			h := &component{forwardHandler: forward, connectHandler: connect}
+			h := &component{defaultRoute: route{forwardHandler: forward, connectHandler: connect}}
 			r := httptest.NewRequest(tt.method, tt.target, nil)
 			if tt.name == "scheme relative URL" {
 				r.URL = &url.URL{Host: "example.test", Path: "/path"}
@@ -78,5 +78,31 @@ func TestNewForwardsThroughUpstream(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.test/resource?q=value", nil).WithContext(t.Context()))
 	if w.Code != http.StatusCreated || w.Body.String() != "upstream response" {
 		t.Fatalf("response = %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestRulesPreserveRequestChecks(t *testing.T) {
+	h, err := New(&Config{Rules: map[string]string{"com": "DROP", "localhost": "DROP"}, DefaultRule: "DROP"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	for _, tt := range []struct {
+		target string
+		proto  int
+		status int
+	}{
+		{target: "http://example.com/", proto: 2, status: 400},
+		{target: "http://localhost/", proto: 1, status: 403},
+		{target: "http://127.0.0.1/", proto: 1, status: 403},
+		{target: "/path", proto: 1, status: 403},
+	} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, tt.target, nil)
+		r.ProtoMajor = tt.proto
+		h.ServeHTTP(w, r)
+		if w.Code != tt.status {
+			t.Errorf("response for %q = %d; want %d", tt.target, w.Code, tt.status)
+		}
 	}
 }

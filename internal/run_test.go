@@ -265,3 +265,35 @@ func TestRunListenFailure(t *testing.T) {
 		t.Fatalf("Run() = %v; want listener error", err)
 	}
 }
+
+func TestRunSelectiveRules(t *testing.T) {
+	address, cancel, finished := startTestRun(t, &Config{
+		ListenAddress: "127.0.0.1:0",
+		Rules:         map[string]string{"com": "HTTP/451", "xx.com": "HTTP/429", "500.xx.com": "HTTP/404"},
+		DefaultRule:   "HTTP/503",
+	})
+	transport := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: address})}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	for host, want := range map[string]int{
+		"example.com": 451, "aa.xx.com": 429, "www.aa.500.xx.com": 404, "example.net": 503,
+	} {
+		response, err := client.Get("http://" + host + "/resource")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != want || !response.Close {
+			t.Errorf("response for %s = %d, close=%t; want %d and closed connection", host, response.StatusCode, response.Close, want)
+		}
+	}
+	cancel()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}

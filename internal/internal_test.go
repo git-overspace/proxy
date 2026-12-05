@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"reflect"
 	"testing"
 	"time"
 )
@@ -27,7 +28,7 @@ func TestConfigRunConfig(t *testing.T) {
 			if (err != nil) != tt.wantError {
 				t.Fatalf("runConfig() error = %v, want error %v", err, tt.wantError)
 			}
-			if input != tt.input {
+			if !reflect.DeepEqual(input, tt.input) {
 				t.Fatalf("runConfig() changed input: got %+v, want %+v", input, tt.input)
 			}
 			if !tt.wantError && (got.listenAddress != tt.address || got.shutdownTimeout != tt.timeout) {

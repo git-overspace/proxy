@@ -131,6 +131,8 @@ func TestTOMLFileRoundTrip(t *testing.T) {
 	input := app.Config{
 		ListenAddress:   "127.0.0.1:8080",
 		ProxyURL:        &url.URL{Scheme: "http", Host: "proxy.example:3128"},
+		Rules:           map[string]string{"com": "PROXY", "xx.com": "DIRECT", "192.0.2.0/24": "HTTP/451", "2001:db8::/32": "DROP"},
+		DefaultRule:     "PROXY=http://override.example:1080",
 		ShutdownTimeout: time.Second,
 	}
 	filename, err := config.Save(&input, "testapp", "config.toml", tomlFormat{})

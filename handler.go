@@ -16,10 +16,10 @@ func (c *component) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 	case r.Method == "CONNECT":
 		// Использован CONNECT метод, HTTP-proxy запрос на установление туннеля к internet ресурсу.
-		c.connectHandler.ServeHTTP(w, r)
+		c.selectRoute(hostname).connectHandler.ServeHTTP(w, r)
 	case r.URL.IsAbs():
 		// Использована абсолютная форма URL, обычный HTTP-proxy запрос к internet ресурсу.
-		c.forwardHandler.ServeHTTP(w, r)
+		c.selectRoute(hostname).forwardHandler.ServeHTTP(w, r)
 	default:
 		// Все остальное запрещено
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
