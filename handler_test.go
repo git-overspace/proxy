@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 )
 
@@ -30,6 +31,7 @@ func TestServeHTTPRouting(t *testing.T) {
 		{name: "absolute POST", method: "POST", target: "http://example.test/path", protoMajor: 1, status: 202, forward: 1},
 		{name: "CONNECT", method: "CONNECT", target: "example.test:443", protoMajor: 1, status: 202, connect: 1},
 		{name: "origin form", method: "GET", target: "/path", protoMajor: 1, status: 403},
+		{name: "scheme relative URL", method: "GET", target: "//example.test/path", protoMajor: 1, status: 403},
 		{name: "localhost", method: "GET", target: "http://LOCALHOST.:80/", protoMajor: 1, status: 403},
 		{name: "loopback CONNECT", method: "CONNECT", target: "127.0.0.1:443", protoMajor: 1, status: 403},
 		{name: "IPv6 loopback", method: "GET", target: "http://[::1]:80/", protoMajor: 1, status: 403},
@@ -41,6 +43,9 @@ func TestServeHTTPRouting(t *testing.T) {
 			forward, connect := &recordingHandler{}, &recordingHandler{}
 			h := &component{forwardHandler: forward, connectHandler: connect}
 			r := httptest.NewRequest(tt.method, tt.target, nil)
+			if tt.name == "scheme relative URL" {
+				r.URL = &url.URL{Host: "example.test", Path: "/path"}
+			}
 			r.ProtoMajor = tt.protoMajor
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)

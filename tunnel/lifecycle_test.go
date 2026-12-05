@@ -316,3 +316,61 @@ func TestStopDuringHijack(t *testing.T) {
 		})
 	}
 }
+
+func TestStopWithoutSessions(t *testing.T) {
+	for _, force := range []bool{false, true} {
+		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
+			h := New(0, 0, nil)
+			var err error
+			if force {
+				err = h.Close()
+			} else {
+				err = h.Shutdown(t.Context())
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.Shutdown(t.Context()); err != nil {
+				t.Fatalf("repeated Shutdown() = %v", err)
+			}
+			if err := h.Close(); err != nil {
+				t.Fatalf("repeated Close() = %v", err)
+			}
+		})
+	}
+}
+
+type closeErrorConn struct {
+	net.Conn
+	err error
+}
+
+func (c closeErrorConn) Close() error {
+	c.Conn.Close()
+	return c.err
+}
+
+func TestShutdownJoinsConnectionAndContextErrors(t *testing.T) {
+	server, client := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	want := errors.New("connection close failed")
+	setup, cancelSetup := context.WithCancel(t.Context())
+	defer cancelSetup()
+	h := New(0, 0, nil).(*component)
+	s := &session{client: closeErrorConn{server, want}, cancel: cancelSetup}
+	h.sessions[s] = struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := h.Shutdown(ctx)
+	if !errors.Is(err, want) || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Shutdown() = %v; want connection and context errors", err)
+	}
+	if setup.Err() != context.Canceled {
+		t.Fatal("setup context was not canceled")
+	}
+	h.remove(s)
+	if err := h.Close(); err != nil {
+		t.Fatalf("Close() after session removal = %v", err)
+	}
+}

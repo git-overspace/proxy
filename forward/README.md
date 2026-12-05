@@ -4,7 +4,7 @@
 
 ## Публичный контракт
 
-Интерфейс `ForwardHandler` объединяет `http.Handler` и [lifecycle.Closable](../../utils/lifecycle/README.md). Конструктор `New(dialTimeout, keepAliveTimeout time.Duration, proxyURL *url.URL) ForwardHandler` создаёт обработчик. Входящий запрос должен содержать абсолютный URL назначения. Исходящий `Host` берётся из этого URL; исходная query сохраняется, включая экранирование, повторяющиеся параметры и точки с запятой. Тело, заголовки и trailers пересылаются средствами стандартного `ReverseProxy`, который удаляет заголовки текущего соединения и входящие `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`.
+Интерфейс `ForwardHandler` объединяет `http.Handler` и `lifecycle.Closable` из зависимости `git.overspace/utils/lifecycle`. Конструктор `New(dialTimeout, keepAliveTimeout time.Duration, proxyURL *url.URL) ForwardHandler` создаёт обработчик. Входящий запрос должен содержать абсолютный URL назначения. Исходящий `Host` берётся из этого URL; исходная query сохраняется, включая экранирование, повторяющиеся параметры и точки с запятой. Тело, заголовки и trailers пересылаются средствами стандартного `ReverseProxy`, который удаляет заголовки текущего соединения и входящие `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`.
 
 При `proxyURL == nil` соединение устанавливается напрямую. При заданном URL запрос отправляется через указанный вышестоящий прокси; учётные данные из URL используются для Proxy-Authorization. Переменные окружения выбора прокси не используются. Обработчик не проверяет и не нормализует `proxyURL`; вызывающий код подготавливает его заранее.
 

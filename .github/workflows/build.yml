@@ -24,9 +24,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Test
+          cache-dependency-path: |
+            go.sum
+            cmd/go.sum
+      - name: Test library
         run: go test -race -count=1 ./...
-      - name: Vet
+      - name: Vet library
+        run: go vet ./...
+      - name: Test CLI
+        working-directory: cmd
+        run: go test -race -count=1 ./...
+      - name: Vet CLI
+        working-directory: cmd
         run: go vet ./...
 
   build:
@@ -46,6 +55,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.sum
+            cmd/go.sum
       - name: Build and archive
         shell: bash
         env:
@@ -59,7 +71,7 @@ jobs:
             binary+=.exe
           fi
           mkdir -p dist
-          go build -trimpath -ldflags="-s -w" -o "dist/$binary" ./cmd
+          go -C cmd build -trimpath -ldflags="-s -w" -o "../dist/$binary" .
           if [[ "$GOOS" == windows ]]; then
             zip -j "dist/$archive.zip" "dist/$binary"
           else

@@ -24,7 +24,7 @@ func TestValidateProxyURL(t *testing.T) {
 }
 
 func TestValidateProxyURLRejectsInvalidAddress(t *testing.T) {
-	for _, input := range []string{"", "http://:3128", "proxy.test", "proxy.test:", "proxy.test:65536", "proxy.test:-1", "proxy.test:port", "http://[::1", "http://user%zz@proxy.test:3128"} {
+	for _, input := range []string{"", "http://:3128", "proxy.test", "proxy.test:", "proxy.test:65536", "proxy.test:-1", "proxy.test:port", "http://[::1", "http://user%zz@proxy.test:3128", "http://::1:3128"} {
 		t.Run(input, func(t *testing.T) {
 			got, err := ValidateProxyURL(input)
 			if err == nil || got != nil {

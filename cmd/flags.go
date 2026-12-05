@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 
 	"git.overspace/proxy"
 	app "git.overspace/proxy/internal"
@@ -28,11 +29,15 @@ func flagsUsage(appName string) func() {
 }
 
 // initFlags инициализирует разбор флагов командной строки.
-func initFlags(appName string) {
+func initFlags() string {
+	appName := filepath.Base(os.Args[0])
+	if appName == "cmd" {
+		appName = "overproxy"
+	}
 	flag.Usage = flagsUsage(appName)
 	flag.StringVar(&flagAddress, "addr", "[::1]:8080", "HTTP proxy listen address")
 	flag.StringVar(&flagConfig, "conf", "", "configuration file path")
-	flag.BoolVar(&flagConfigSave, "conf-save", true, "flag to save configuration file")
+	flag.BoolVar(&flagConfigSave, "conf-save", false, "flag to save configuration file")
 	flag.StringVar(&flagProxy, "proxy", systemProxy(false), "upstream HTTP proxy URL")
 	flag.Lookup("proxy").DefValue = systemProxy(true)
 	flag.CommandLine.Parse(os.Args[1:])
@@ -40,6 +45,7 @@ func initFlags(appName string) {
 		flag.Usage()
 		os.Exit(1)
 	}
+	return appName
 }
 
 // возвращает возвращает системный прокси, если задан
@@ -63,18 +69,33 @@ func systemProxy(redacted bool) string {
 
 // applyFlags применяет флаги переопределяя конфигурационные параметры.
 func applyFlags(cfg *app.Config) error {
-	if flagAddress != "" {
+	var addressSet, proxySet bool
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "addr" {
+			addressSet = true
+		} else if f.Name == "proxy" {
+			proxySet = true
+		}
+	})
+	if flagAddress != "" && (addressSet || cfg.ListenAddress == "") {
 		if _, err := net.ResolveTCPAddr("tcp", flagAddress); err != nil {
 			return fmt.Errorf("`-addr` flag: wrong value")
 		}
 		cfg.ListenAddress = flagAddress
 	}
-	if flagProxy != "" {
-		u, err := proxy.ValidateProxyURL(flagProxy)
-		if err != nil {
-			return fmt.Errorf("`-proxy` flag: wrong value")
+	if proxySet {
+		if flagProxy != "" {
+			if u, err := proxy.ValidateProxyURL(flagProxy); err == nil {
+				cfg.ProxyURL = u
+			} else {
+				return fmt.Errorf("`-proxy` flag: wrong value")
+			}
+		} else {
+			cfg.ProxyURL = nil
 		}
-		cfg.ProxyURL = u
+	} else if cfg.ProxyURL == nil {
+		cfg.ProxyURL, _ = proxy.ValidateProxyURL(flagProxy)
 	}
+
 	return nil
 }

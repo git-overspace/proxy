@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -257,30 +255,13 @@ func TestRun(t *testing.T) {
 }
 
 func TestRunListenFailure(t *testing.T) {
-	const addressEnv = "OVERSPACE_TEST_OCCUPIED_ADDRESS"
-	if address := os.Getenv(addressEnv); address != "" {
-		err := Run(context.Background(), &Config{ListenAddress: address}, log.New(io.Discard, "", 0))
-		if err == nil || !strings.HasPrefix(err.Error(), "listen: ") {
-			t.Fatalf("Run() = %v, want listener error", err)
-		}
-		// Даём фоновой горутине завершиться после возврата ошибки.
-		time.Sleep(100 * time.Millisecond)
-		return
-	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	command := exec.CommandContext(ctx, executable, "-test.run=^TestRunListenFailure$", "-test.count=1")
-	command.Env = append(os.Environ(), addressEnv+"="+listener.Addr().String())
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("listener failure crashed subprocess: %v\n%s", err, output)
+	err = Run(t.Context(), &Config{ListenAddress: listener.Addr().String()}, log.New(io.Discard, "", 0))
+	if err == nil || !strings.HasPrefix(err.Error(), "listen: ") {
+		t.Fatalf("Run() = %v; want listener error", err)
 	}
 }

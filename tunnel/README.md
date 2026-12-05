@@ -4,7 +4,7 @@
 
 ## Публичный контракт
 
-Интерфейс `TunnelHandler` объединяет `http.Handler` и [lifecycle.Closable](../../utils/lifecycle/README.md). Конструктор `New(dialTimeout, idleTimeout time.Duration, proxyURL *url.URL) TunnelHandler` создаёт обработчик. Для его работы `http.ResponseWriter` должен поддерживать `http.Hijacker`. Адрес назначения берётся из `r.URL.Host` и должен содержать хост и порт. Классификацию запросов и ограничения доступа выполняет вызывающий код; обработчику передаются CONNECT-запросы.
+Интерфейс `TunnelHandler` объединяет `http.Handler` и `lifecycle.Closable` из зависимости `git.overspace/utils/lifecycle`. Конструктор `New(dialTimeout, idleTimeout time.Duration, proxyURL *url.URL) TunnelHandler` создаёт обработчик. Для его работы `http.ResponseWriter` должен поддерживать `http.Hijacker`. Адрес назначения берётся из `r.URL.Host` и должен содержать хост и порт. Классификацию запросов и ограничения доступа выполняет вызывающий код; обработчику передаются CONNECT-запросы.
 
 При `proxyURL == nil` соединение устанавливается напрямую. Вышестоящий прокси поддерживается со схемой `http`; его адрес должен содержать порт. Имя пользователя и пароль из URL передаются ему через Basic Proxy-Authorization.
 
