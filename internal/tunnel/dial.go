@@ -50,12 +50,20 @@ func (h *component) dialHTTP(ctx context.Context, target string) (net.Conn, io.R
 		request.Header.Set("Proxy-Authorization", "Basic "+credentials)
 	}
 	reader := bufio.NewReader(conn)
-	if err = request.Write(conn); err == nil {
+	for err = request.Write(conn); err == nil; {
 		var response *http.Response
 		response, err = http.ReadResponse(reader, request)
-		if err == nil && response.StatusCode/100 != 2 {
-			err = proxyStatusError(response.StatusCode)
+		if err != nil {
+			break
 		}
+		status := response.StatusCode
+		if status/100 == 1 && status != http.StatusSwitchingProtocols {
+			continue
+		}
+		if status/100 != 2 {
+			err = proxyStatusError(status)
+		}
+		break
 	}
 	if !stop() {
 		err = ctx.Err()

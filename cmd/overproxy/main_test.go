@@ -211,9 +211,9 @@ func TestRun(t *testing.T) {
 		}
 		defer listener.Close()
 		cfg := &Config{Address: listener.Addr().String(), Rules: map[string]string{}}
-		if err := run(t.Context(), cfg, logger); err == nil ||
-			!strings.Contains(err.Error(), "listen:") {
-			t.Fatalf("run() = %v, want listen error", err)
+		var listenErr *net.OpError
+		if err := run(t.Context(), cfg, logger); !errors.As(err, &listenErr) || listenErr.Op != "listen" {
+			t.Fatalf("run() = %v, want wrapped listen error", err)
 		}
 	})
 	t.Run("cancellation during startup", func(t *testing.T) {

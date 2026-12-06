@@ -56,7 +56,7 @@ func openWebSocket(t *testing.T) (context.Context, ForwardHandler, net.Conn, *bu
 		backendDone <- err
 	}))
 	t.Cleanup(backend.Close)
-	h := New(time.Second, 0, nil)
+	h := New(time.Second, 0, nil, nil)
 	frontend := httptest.NewServer(h)
 	t.Cleanup(frontend.Close)
 	t.Cleanup(func() { h.Close() })

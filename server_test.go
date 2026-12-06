@@ -40,7 +40,7 @@ func TestNew(t *testing.T) {
 	srv, err = New(func(ConfigFactory, log.Logger, ...Option) (Handler, error) {
 		return nil, want
 	}, cfg, nil)
-	if srv != nil || err == nil || err.Error() != "proxy handler: factory failed" {
+	if srv != nil || !errors.Is(err, want) || err.Error() != "proxy handler: factory failed" {
 		t.Fatalf("New() = %v, %v; want a factory diagnostic", srv, err)
 	}
 }
@@ -118,7 +118,8 @@ func TestServerAsyncServeAcceptFailure(t *testing.T) {
 	handler := &stoppingHandler{closeErr: closeErr}
 	server := newTestServer(t, handler)
 	t.Cleanup(func() { server.Close() })
-	result := server.AsyncServe(listener)
+	counted := &countedListener{Listener: listener}
+	result := server.AsyncServe(counted)
 	select {
 	case err, ok := <-result:
 		if !ok || !errors.Is(err, net.ErrClosed) {
@@ -133,7 +134,10 @@ func TestServerAsyncServeAcceptFailure(t *testing.T) {
 			t.Error("AsyncServe sent more than one result")
 		}
 	case <-time.After(time.Second):
-		t.Error("AsyncServe did not close its result channel after accept failure")
+		t.Fatal("AsyncServe did not close its result channel after accept failure")
+	}
+	if counted.closeCalls != 1 {
+		t.Fatalf("listener Close calls = %d, want 1", counted.closeCalls)
 	}
 	if handler.closeCalls != 0 {
 		t.Fatal("AsyncServe unexpectedly took ownership of handler cleanup")
@@ -144,6 +148,16 @@ func TestServerAsyncServeAcceptFailure(t *testing.T) {
 	if handler.closeCalls != 1 {
 		t.Errorf("handler Close calls = %d, want 1", handler.closeCalls)
 	}
+}
+
+type countedListener struct {
+	net.Listener
+	closeCalls int
+}
+
+func (l *countedListener) Close() error {
+	l.closeCalls++
+	return l.Listener.Close()
 }
 
 func TestServerAsyncServeClose(t *testing.T) {

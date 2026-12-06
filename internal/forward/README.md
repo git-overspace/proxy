@@ -8,7 +8,7 @@ HTTP/2 и другие смены протокола не
 
 ## Публичный контракт
 
-Интерфейс `ForwardHandler` объединяет `http.Handler` и `lifecycle.Closable` из зависимости `git.overspace/utils/lifecycle`. Конструктор `New(dialTimeout, keepAliveTimeout time.Duration, proxyURL *url.URL) ForwardHandler` создаёт обработчик. Входящий запрос должен содержать абсолютный URL назначения со схемой `http`. Исходящий `Host` берётся из этого URL; исходная query сохраняется, включая экранирование, повторяющиеся параметры и точки с запятой. Тело, заголовки и trailers пересылаются средствами стандартного `ReverseProxy`, который удаляет заголовки текущего соединения и входящие `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`.
+Интерфейс `ForwardHandler` объединяет `http.Handler` и `lifecycle.Closable` из зависимости `git.overspace/utils/lifecycle`. Конструктор `New(dialTimeout, keepAliveTimeout time.Duration, proxyURL *url.URL, logger log.Logger) ForwardHandler` создаёт обработчик. Ошибки пересылки направляются в переданный журнал; `nil` оставляет журнал по умолчанию. Входящий запрос должен содержать абсолютный URL назначения со схемой `http`. Исходящий `Host` берётся из этого URL; исходная query сохраняется, включая экранирование, повторяющиеся параметры и точки с запятой. Тело, заголовки и trailers пересылаются средствами стандартного `ReverseProxy`, который удаляет заголовки текущего соединения и входящие `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`.
 
 При `proxyURL == nil` соединение устанавливается напрямую. Заданный URL
 передаётся стандартному транспорту через `http.ProxyURL` без дополнительной

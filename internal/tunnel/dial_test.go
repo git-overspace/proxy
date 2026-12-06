@@ -90,7 +90,9 @@ func TestDialHTTP(t *testing.T) {
 				if request.Header.Get("Proxy-Authorization") != wantAuth {
 					return fmt.Errorf("proxy authorization = %q, want %q", request.Header.Get("Proxy-Authorization"), wantAuth)
 				}
-				if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\nbuffered banner"); err != nil {
+				if _, err := io.WriteString(conn, "HTTP/1.1 102 Processing\r\n\r\n"+
+					"HTTP/1.1 103 Early Hints\r\n\r\n"+
+					"HTTP/1.1 200 Connection Established\r\n\r\nbuffered banner"); err != nil {
 					return err
 				}
 				payload := make([]byte, len("client data"))
@@ -133,6 +135,8 @@ func TestDialHTTPResponses(t *testing.T) {
 	}{
 		{name: "other successful status", response: "HTTP/1.1 204 No Content\r\n\r\n", wantOK: true},
 		{name: "forbidden", response: "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", status: 403},
+		{name: "final failure after informational response", response: "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 503 Service Unavailable\r\n\r\n", status: 503},
+		{name: "unexpected protocol switch", response: "HTTP/1.1 101 Switching Protocols\r\n\r\n", status: 101},
 		{name: "authentication required", response: "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n", status: 407},
 		{name: "upstream unavailable", response: "HTTP/1.1 503 Service Unavailable\r\n\r\n", status: 503},
 		{name: "redirect", response: "HTTP/1.1 302 Found\r\n\r\n", status: 302},
@@ -177,6 +181,9 @@ func TestDialHTTPResponses(t *testing.T) {
 func TestDialHTTPTimeout(t *testing.T) {
 	address := tcpPeer(t, func(conn net.Conn) error {
 		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
+			return err
+		}
+		if _, err := io.WriteString(conn, "HTTP/1.1 103 Early Hints\r\n\r\n"); err != nil {
 			return err
 		}
 		var data [1]byte

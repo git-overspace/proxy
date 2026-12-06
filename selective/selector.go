@@ -163,7 +163,7 @@ func normalizeKey(key string) (string, *netip.Prefix, error) {
 		prefix = prefix.Masked()
 		return prefix.String(), &prefix, nil
 	}
-	hostname := strings.TrimPrefix(utils.NormalizeHostname(key), "www.")
+	hostname := strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(key), "."), "www.")
 	if len(strings.Split(hostname, ".")) > 3 {
 		return "", nil, fmt.Errorf("rule %q: too many domain levels (max 3)", key)
 	}

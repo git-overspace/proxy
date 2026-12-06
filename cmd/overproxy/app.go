@@ -25,7 +25,7 @@ func run(ctx context.Context, cfg *Config, log log.Logger) (runErr error) {
 	// Запуск сервера.
 	listener, err := net.Listen("tcp", cfg.Address)
 	if err != nil {
-		return fmt.Errorf("listen: %v", err)
+		return fmt.Errorf("listen: %w", err)
 	}
 	log.Printf("Starting listen on %s", listener.Addr())
 	srvDone := srv.AsyncServe(listener)

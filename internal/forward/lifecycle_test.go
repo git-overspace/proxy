@@ -36,7 +36,7 @@ func TestForwardLifecycle(t *testing.T) {
 			}
 			peer.Start()
 			defer peer.Close()
-			h := New(time.Second, 0, nil)
+			h := New(time.Second, 0, nil, nil)
 			defer h.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -77,7 +77,7 @@ func TestForwardLifecycle(t *testing.T) {
 				}
 			}))
 			defer peer.Close()
-			h := New(time.Second, 0, nil)
+			h := New(time.Second, 0, nil, nil)
 			defer h.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()

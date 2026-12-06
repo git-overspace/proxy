@@ -38,6 +38,6 @@ func flagsUsage() func() {
 		fmt.Fprintf(w, "\nUsage:\n\t%s FLAGS...\n", appName)
 		fmt.Fprintf(w, "\nFlags:\n")
 		flag.PrintDefaults()
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 }

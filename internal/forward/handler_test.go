@@ -45,7 +45,7 @@ func TestForwardHTTP(t *testing.T) {
 					proxyURL.User = url.UserPassword("upstream-user", "upstream-password")
 					target = "http://example.test/resource?" + query
 				}
-				proxyHandler := New(time.Second, 30*time.Second, proxyURL)
+				proxyHandler := New(time.Second, 30*time.Second, proxyURL, nil)
 				defer proxyHandler.Close()
 				var body io.Reader
 				if method == http.MethodPost {
@@ -114,7 +114,7 @@ func TestForwardHTTP(t *testing.T) {
 }
 
 func TestForwardTransportError(t *testing.T) {
-	h := New(time.Second, 30*time.Second, nil).(*component)
+	h := New(time.Second, 30*time.Second, nil, nil).(*component)
 	defer h.Close()
 	h.Transport = roundTripperFunc(func(*http.Request) (*http.Response, error) {
 		return nil, errors.New("upstream unavailable")
@@ -141,7 +141,7 @@ func TestForwardRejectsUnsupportedProtocols(t *testing.T) {
 		{name: "HTTP/1.0 WebSocket", target: "http://example.test/", major: 1, upgrade: "websocket"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			h := New(time.Second, 0, nil).(*component)
+			h := New(time.Second, 0, nil, nil).(*component)
 			defer h.Close()
 			h.Transport = roundTripperFunc(func(*http.Request) (*http.Response, error) {
 				t.Error("unsupported request reached the outbound transport")

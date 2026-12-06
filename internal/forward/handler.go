@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"git.overspace/proxy/internal/utils"
 	"git.overspace/utils/lifecycle"
+	"git.overspace/utils/log"
 )
 
 // ForwardHandler пересылает HTTP-прокси запросы в internet.
@@ -29,7 +31,7 @@ type component struct {
 }
 
 // New создает экземпляр интерфейса [http.Handler] реализующего перенаправление HTTP-proxy запросов.
-func New(dialTimeout, keepAliveTimeout time.Duration, proxyURL *url.URL) ForwardHandler {
+func New(dialTimeout, keepAliveTimeout time.Duration, proxyURL *url.URL, logger log.Logger) ForwardHandler {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	dialer := &net.Dialer{
@@ -49,6 +51,7 @@ func New(dialTimeout, keepAliveTimeout time.Duration, proxyURL *url.URL) Forward
 		upgrades:  make(map[*upgradeWriter]struct{}),
 		ReverseProxy: httputil.ReverseProxy{
 			Transport: internetTransport,
+			ErrorLog:  utils.StdLogger(logger),
 			Rewrite: func(req *httputil.ProxyRequest) {
 				// Адрес назначения уже задан абсолютным URL входящего запроса.
 				req.Out.Host = req.Out.URL.Host

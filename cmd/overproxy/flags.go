@@ -22,11 +22,11 @@ func appName() string {
 func flagsUsage(appName string) func() {
 	return func() {
 		w := flag.CommandLine.Output()
-		fmt.Fprintf(w, "Easy HTTP-proxy.\n")
+		fmt.Fprintf(w, "Selective HTTP-proxy.\n")
 		fmt.Fprintf(w, "\nUsage:\n\t%s FLAGS...\n", appName)
 		fmt.Fprintf(w, "\nFlags:\n")
 		flag.PrintDefaults()
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 }
 

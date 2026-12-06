@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"git.overspace/proxy/internal/utils"
 	"git.overspace/utils/lifecycle"
 	"git.overspace/utils/log"
 )
@@ -21,7 +22,7 @@ type server struct {
 func New(proxyFactory Factory, cf ConfigFactory, log log.Logger) (*server, error) {
 	proxyHandler, err := proxyFactory(cf, log)
 	if err != nil {
-		return nil, fmt.Errorf("proxy handler: %v", err)
+		return nil, fmt.Errorf("proxy handler: %w", err)
 	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
@@ -30,6 +31,7 @@ func New(proxyFactory Factory, cf ConfigFactory, log log.Logger) (*server, error
 			ReadHeaderTimeout: 500 * time.Millisecond,
 			Handler:           proxyHandler,
 			Protocols:         protocols,
+			ErrorLog:          utils.StdLogger(log),
 		},
 	}, nil
 }
@@ -40,7 +42,6 @@ func (s *server) AsyncServe(listener net.Listener) <-chan error {
 	ch := make(chan error, 16)
 
 	go func() {
-		defer listener.Close()
 		if err := s.Serve(listener); err != nil &&
 			!errors.Is(err, http.ErrServerClosed) {
 			ch <- err
@@ -56,7 +57,7 @@ func (s *server) Close() error {
 	return s.lc.Close(&s.Server, s.Handler.(lifecycle.Closable))
 }
 
-// Shutdown индицирует завершение и ожидает закрытия HTTP-proxy сервера пока не отменен.
+// Shutdown инициирует завершение и ожидает закрытия HTTP-proxy сервера пока не отменен.
 func (s *server) Shutdown(ctx context.Context) error {
 	err := s.lc.Shutdown(ctx, &s.Server, s.Handler.(lifecycle.Closable))
 	if !lifecycle.IsShutdownTimeout(err) {

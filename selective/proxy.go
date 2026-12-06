@@ -28,10 +28,9 @@ type component struct {
 	lifeCycle lifecycle.LifeCycle
 	selector  Selector
 	routes    map[*url.URL]route
-	log       log.Logger
 }
 
-// Proxy фабрика простых обработчиков HTTP-proxy запросов.
+// Proxy фабрика селективных обработчиков HTTP-proxy запросов.
 func Proxy(cf proxy.ConfigFactory, log log.Logger, options ...proxy.Option) (proxy.Handler, error) {
 	opts := applyOptions(options...)
 	cfg, err := normalizeCfg(cf.SelectiveConfig())
@@ -49,16 +48,15 @@ func Proxy(cf proxy.ConfigFactory, log log.Logger, options ...proxy.Option) (pro
 		routes: map[*url.URL]route{
 			nil: route{
 				connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleConnTimeout, nil),
-				forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, nil),
+				forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, nil, log),
 			},
 		},
-		log: log,
 	}
 	for _, proxy := range selector.Upstreams() {
 		if proxy != nil {
 			c.routes[proxy] = route{
 				connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleConnTimeout, proxy),
-				forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, proxy),
+				forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, proxy, log),
 			}
 		}
 	}
@@ -133,7 +131,7 @@ func (c *component) Close() error {
 	return c.lifeCycle.Close(c.handlers())
 }
 
-// Shutdown индицирует завершение и ожидает закрытия обработчика HTTP-proxy запросов.
+// Shutdown инициирует завершение и ожидает закрытия обработчика HTTP-proxy запросов.
 func (c *component) Shutdown(ctx context.Context) error {
 	err := c.lifeCycle.Shutdown(ctx, c.handlers())
 	if !lifecycle.IsShutdownTimeout(err) {

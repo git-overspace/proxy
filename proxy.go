@@ -16,5 +16,5 @@ type Handler interface {
 // Option определяет опцию функции конструктора [New].
 type Option func(any)
 
-// Factory
+// Factory обработчиков HTTP-proxy запросов.
 type Factory func(cf ConfigFactory, log log.Logger, options ...Option) (Handler, error)

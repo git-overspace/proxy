@@ -83,6 +83,7 @@ func TestSelectorRejectsInvalidRules(t *testing.T) {
 	}{
 		{"empty key", "", "DIRECT", "must not be empty"},
 		{"too many domain levels", "a.b.example.test", "DIRECT", "max 3"},
+		{"domain with port", "service.example:443", "DIRECT", "invalid domain name"},
 		{"wildcard", "*.example.test", "DIRECT", "invalid domain name"},
 		{"empty label", "a..test", "DIRECT", "invalid domain name"},
 		{"invalid prefix", "192.0.2.0/33", "DIRECT", "prefix"},

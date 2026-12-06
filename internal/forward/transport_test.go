@@ -31,7 +31,7 @@ func TestForwardDialTimeout(t *testing.T) {
 		{name: "negative disables timeout", dialTimeout: -time.Second, wantStatus: http.StatusOK},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			proxyHandler := New(tt.dialTimeout, 0, proxyURL)
+			proxyHandler := New(tt.dialTimeout, 0, proxyURL, nil)
 			defer proxyHandler.Close()
 			request := httptest.NewRequest(http.MethodGet, "http://example.test/resource", nil)
 			request.RemoteAddr = "127.0.0.1:12345"
@@ -51,7 +51,7 @@ func TestForwardDialTimeout(t *testing.T) {
 
 func TestForwardUsesConfiguredProxyURL(t *testing.T) {
 	proxyURL := &url.URL{Scheme: "socks5", Host: "example.test:1080"}
-	h := New(time.Second, 0, proxyURL).(*component)
+	h := New(time.Second, 0, proxyURL, nil).(*component)
 	defer h.Close()
 	r := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
 	if got, err := h.transport.Proxy(r); err != nil || got != proxyURL {
@@ -69,7 +69,7 @@ func TestNewWithCustomDefaultTransport(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer peer.Close()
-	h := New(time.Second, 30*time.Second, nil).(*component)
+	h := New(time.Second, 30*time.Second, nil, nil).(*component)
 	defer h.Close()
 	if got := h.transport.IdleConnTimeout; got != 90*time.Second {
 		t.Fatalf("IdleConnTimeout = %v, want 90s", got)
@@ -88,7 +88,7 @@ func TestHTTPProxyEnvironment(t *testing.T) {
 	t.Setenv("HTTP_PROXY", "http://environment-proxy.test:3128")
 	t.Setenv("HTTPS_PROXY", "http://environment-proxy.test:3128")
 	t.Setenv("NO_PROXY", "")
-	proxyHandler := New(time.Second, 30*time.Second, nil)
+	proxyHandler := New(time.Second, 30*time.Second, nil, nil)
 	defer proxyHandler.Close()
 	transport := proxyHandler.(*component).transport
 	request := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)

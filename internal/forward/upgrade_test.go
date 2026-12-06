@@ -21,7 +21,7 @@ func TestForwardWebSocket(t *testing.T) {
 }
 
 func TestUpgradeHijackDuringClose(t *testing.T) {
-	h := New(time.Second, 0, nil).(*component)
+	h := New(time.Second, 0, nil, nil).(*component)
 	client, peer := net.Pipe()
 	defer client.Close()
 	defer peer.Close()

@@ -17,7 +17,6 @@ import (
 type component struct {
 	lifeCycle lifecycle.LifeCycle
 	handlerGroup
-	log log.Logger
 }
 
 type handlerGroup struct {
@@ -34,9 +33,8 @@ func Proxy(cf proxy.ConfigFactory, log log.Logger, _ ...proxy.Option) (proxy.Han
 	return &component{
 		handlerGroup: handlerGroup{
 			connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleConnTimeout, cfg.proxyURL),
-			forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, cfg.proxyURL),
+			forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, cfg.proxyURL, log),
 		},
-		log: log,
 	}, nil
 }
 
@@ -66,7 +64,7 @@ func (c *component) Close() error {
 	return c.lifeCycle.Close(c.handlerGroup)
 }
 
-// Shutdown индицирует завершение и ожидает закрытия обработчика HTTP-proxy запросов.
+// Shutdown инициирует завершение и ожидает закрытия обработчика HTTP-proxy запросов.
 func (c *component) Shutdown(ctx context.Context) error {
 	err := c.lifeCycle.Shutdown(ctx, c.handlerGroup)
 	if !lifecycle.IsShutdownTimeout(err) {
