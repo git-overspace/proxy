@@ -11,7 +11,7 @@ import (
 
 type componentCfg struct {
 	dialTimeout      time.Duration
-	idleTimeout      time.Duration
+	idleConnTimeout  time.Duration
 	keepAliveTimeout time.Duration
 	proxyURL         *url.URL
 }
@@ -19,7 +19,7 @@ type componentCfg struct {
 func normalizeCfg(c proxy.SimpleConfig) (*componentCfg, error) {
 	cfg := componentCfg{
 		dialTimeout:      max(c.DialTimeout, 2*time.Second),
-		idleTimeout:      max(c.IdleTimeout, 70*time.Second),
+		idleConnTimeout:  max(c.IdleConnTimeout, 70*time.Second),
 		keepAliveTimeout: max(c.KeepAliveTimeout, 15*time.Second),
 		proxyURL:         c.ProxyURL,
 	}

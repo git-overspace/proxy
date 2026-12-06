@@ -15,7 +15,8 @@ import (
 
 type testConfig struct{}
 
-func (*testConfig) SimpleConfig() SimpleConfig { return SimpleConfig{} }
+func (*testConfig) SimpleConfig() SimpleConfig       { return SimpleConfig{} }
+func (*testConfig) SelectiveConfig() SelectiveConfig { return SelectiveConfig{} }
 
 func TestNew(t *testing.T) {
 	cfg := &testConfig{}

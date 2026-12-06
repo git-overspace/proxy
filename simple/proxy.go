@@ -33,7 +33,7 @@ func Proxy(cf proxy.ConfigFactory, log log.Logger, _ ...proxy.Option) (proxy.Han
 	}
 	return &component{
 		handlerGroup: handlerGroup{
-			connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleTimeout, cfg.proxyURL),
+			connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleConnTimeout, cfg.proxyURL),
 			forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, cfg.proxyURL),
 		},
 		log: log,

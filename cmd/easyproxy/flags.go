@@ -37,9 +37,10 @@ func initFlags() {
 func applyFlags(cfg *Config) error {
 	var addressSet, proxySet bool
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "addr" {
+		switch f.Name {
+		case "addr":
 			addressSet = true
-		} else if f.Name == "proxy" {
+		case "proxy":
 			proxySet = true
 		}
 	})

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"time"
 
 	"git.overspace/utils/lifecycle"
 	"git.overspace/utils/log"
@@ -26,8 +27,9 @@ func New(proxyFactory Factory, cf ConfigFactory, log log.Logger) (*server, error
 	protocols.SetHTTP1(true)
 	return &server{
 		Server: http.Server{
-			Handler:   proxyHandler,
-			Protocols: protocols,
+			ReadHeaderTimeout: 500 * time.Millisecond,
+			Handler:           proxyHandler,
+			Protocols:         protocols,
 		},
 	}, nil
 }

@@ -17,6 +17,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 }
 
+func (c *Config) SelectiveConfig() proxy.SelectiveConfig { return proxy.SelectiveConfig{} }
+
 // SimpleConfig возвращает конфигурацию простого обработчика HTTP-proxy запросов.
 func (c *Config) SimpleConfig() proxy.SimpleConfig {
 	return proxy.SimpleConfig{

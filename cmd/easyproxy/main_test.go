@@ -107,7 +107,12 @@ func TestCLI(t *testing.T) {
 		for scanner.Scan() {
 			line := scanner.Text()
 			output.WriteString(line + "\n")
-			if !signaled && strings.Contains(line, "Starting listen on ") {
+			if _, addr, found := strings.Cut(line, "Starting listen on "); !signaled && found {
+				conn, err := net.DialTimeout("tcp", addr, time.Second)
+				if err != nil {
+					t.Fatalf("cannot connect to the logged address %q: %v", addr, err)
+				}
+				conn.Close()
 				signaled = true
 				signalErr = cmd.Process.Signal(syscall.SIGTERM)
 			}

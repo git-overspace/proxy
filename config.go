@@ -9,8 +9,8 @@ import (
 type TimeoutConfig struct {
 	// DialTimeout задаёт время ожидания установления прокси соединения.
 	DialTimeout time.Duration
-	// IdleTimeout задаёт время простоя прокси соединения после которого оно будет закрыто.
-	IdleTimeout time.Duration
+	// IdleConnTimeout задаёт время простоя прокси соединения после которого оно будет закрыто.
+	IdleConnTimeout time.Duration
 	// KeepAliveTimeout задает интервал между проверочными запросами (keep-alive probes) для активного сетевого соединения.
 	KeepAliveTimeout time.Duration
 }
@@ -22,8 +22,17 @@ type SimpleConfig struct {
 	ProxyURL *url.URL
 }
 
+// SelectiveConfig конфигурация селективного обработчика HTTP-proxy запросов.
+type SelectiveConfig struct {
+	TimeoutConfig
+	// Rules сопоставляет доменные суффиксы и CIDR-подсети с правилами обработки прокси запросов.
+	Rules map[string]string
+}
+
 // ConfigFactory фабрика конфигураций прокси компонентов.
 type ConfigFactory interface {
 	// SimpleConfig возвращает конфигурацию простого обработчика HTTP-proxy запросов.
 	SimpleConfig() SimpleConfig
+	// SelectiveConfig возвращает конфигурацию селективного обработчика HTTP-proxy запросов.
+	SelectiveConfig() SelectiveConfig
 }
