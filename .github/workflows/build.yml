@@ -1,4 +1,4 @@
-name: Build and release overproxy
+name: Build and release proxy binaries
 
 on:
   push:
@@ -26,16 +26,16 @@ jobs:
           cache: true
           cache-dependency-path: |
             go.sum
-            cmd/go.sum
-      - name: Test library
+            cmd/overproxy/go.sum
+      - name: Test library and easyproxy
         run: go test -race -count=1 ./...
-      - name: Vet library
+      - name: Vet library and easyproxy
         run: go vet ./...
-      - name: Test CLI
-        working-directory: cmd
+      - name: Test overproxy
+        working-directory: cmd/overproxy
         run: go test -race -count=1 ./...
-      - name: Vet CLI
-        working-directory: cmd
+      - name: Vet overproxy
+        working-directory: cmd/overproxy
         run: go vet ./...
 
   build:
@@ -57,7 +57,7 @@ jobs:
           cache: true
           cache-dependency-path: |
             go.sum
-            cmd/go.sum
+            cmd/overproxy/go.sum
       - name: Build and archive
         shell: bash
         env:
@@ -65,23 +65,31 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          binary=overproxy
-          archive="overproxy-${GOOS}-${GOARCH}"
-          if [[ "$GOOS" == windows ]]; then
-            binary+=.exe
-          fi
           mkdir -p dist
-          go -C cmd build -trimpath -ldflags="-s -w" -o "../dist/$binary" .
-          if [[ "$GOOS" == windows ]]; then
-            zip -j "dist/$archive.zip" "dist/$binary"
-          else
-            tar -C dist -czf "dist/$archive.tar.gz" "$binary"
-          fi
-      - name: Upload archive
+          for app in easyproxy overproxy; do
+            binary=$app
+            archive="$app-${GOOS}-${GOARCH}"
+            if [[ "$GOOS" == windows ]]; then
+              binary+=.exe
+            fi
+            if [[ "$app" == overproxy ]]; then
+              go -C cmd/overproxy build -trimpath -ldflags="-s -w" -o "../../dist/$binary" .
+            else
+              go build -trimpath -ldflags="-s -w" -o "dist/$binary" ./cmd/easyproxy
+            fi
+            if [[ "$GOOS" == windows ]]; then
+              zip -j "dist/$archive.zip" "dist/$binary"
+            else
+              tar -C dist -czf "dist/$archive.tar.gz" "$binary"
+            fi
+          done
+      - name: Upload archives
         uses: actions/upload-artifact@v7
         with:
-          name: overproxy-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/overproxy-*
+          name: proxy-binaries-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -97,12 +105,12 @@ jobs:
       - name: Download archives
         uses: actions/download-artifact@v8
         with:
-          pattern: overproxy-*
+          pattern: proxy-binaries-*
           path: dist
           merge-multiple: true
       - name: Generate checksums
         working-directory: dist
-        run: sha256sum overproxy-* > SHA256SUMS
+        run: sha256sum easyproxy-* overproxy-* > SHA256SUMS
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,10 +1,11 @@
-package proxy
+package simple
 
 import (
 	"context"
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"git.overspace/utils/lifecycle"
 )
@@ -30,7 +31,7 @@ func TestCloseStopsBothHandlersOnce(t *testing.T) {
 	first, second := errors.New("forward close failed"), errors.New("tunnel close failed")
 	forward := &stoppingHandler{closeErr: first}
 	connect := &stoppingHandler{closeErr: second}
-	h := &component{forwardHandler: forward, connectHandler: connect}
+	h := &component{handlerGroup: handlerGroup{forwardHandler: forward, connectHandler: connect}}
 	for range 2 {
 		err := h.Close()
 		if !errors.Is(err, first) || !errors.Is(err, second) {
@@ -59,7 +60,7 @@ func TestShutdownErrorPolicy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			forward := &stoppingHandler{shutdownErr: tt.forward}
 			connect := &stoppingHandler{shutdownErr: tt.connect}
-			h := &component{forwardHandler: forward, connectHandler: connect}
+			h := &component{handlerGroup: handlerGroup{forwardHandler: forward, connectHandler: connect}}
 			for range 2 {
 				err := h.Shutdown(t.Context())
 				if tt.want == nil && err != nil || tt.want != nil && !errors.Is(err, tt.want) {
@@ -70,5 +71,48 @@ func TestShutdownErrorPolicy(t *testing.T) {
 				t.Fatal("Shutdown did not pass the context to both handlers exactly once")
 			}
 		})
+	}
+}
+
+type waitingHandler struct {
+	stoppingHandler
+	started chan struct{}
+	release <-chan struct{}
+}
+
+func (h *waitingHandler) Shutdown(ctx context.Context) error {
+	close(h.started)
+	select {
+	case <-h.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestShutdownStartsBothHandlersBeforeWaiting(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	release := make(chan struct{})
+	forward := &waitingHandler{started: make(chan struct{}), release: release}
+	connect := &waitingHandler{started: make(chan struct{}), release: release}
+	h := &component{handlerGroup: handlerGroup{forwardHandler: forward, connectHandler: connect}}
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Shutdown(ctx) }()
+	for _, started := range []<-chan struct{}{forward.started, connect.started} {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatal("an active handler prevented the other from starting shutdown")
+		}
+	}
+	close(release)
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Shutdown did not return after both handlers finished")
 	}
 }

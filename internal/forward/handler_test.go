@@ -113,12 +113,6 @@ func TestForwardHTTP(t *testing.T) {
 	}
 }
 
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
-	return f(r)
-}
-
 func TestForwardTransportError(t *testing.T) {
 	h := New(time.Second, 30*time.Second, nil).(*component)
 	defer h.Close()
@@ -134,16 +128,37 @@ func TestForwardTransportError(t *testing.T) {
 	}
 }
 
-func TestHTTPProxyEnvironment(t *testing.T) {
-	t.Setenv("HTTP_PROXY", "http://environment-proxy.test:3128")
-	t.Setenv("HTTPS_PROXY", "http://environment-proxy.test:3128")
-	t.Setenv("NO_PROXY", "")
-	proxyHandler := New(time.Second, 30*time.Second, nil)
-	defer proxyHandler.Close()
-	transport := proxyHandler.(*component).transport
-	request := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
-	got, err := transport.Proxy(request)
-	if err != nil || got != nil {
-		t.Fatalf("proxy = %v, %v, want nil, nil despite environment", got, err)
+func TestForwardRejectsUnsupportedProtocols(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		target       string
+		major, minor int
+		upgrade      string
+	}{
+		{name: "HTTPS target", target: "https://example.test/", major: 1, minor: 1},
+		{name: "HTTP/2 request", target: "http://example.test/", major: 2},
+		{name: "h2c upgrade", target: "http://example.test/", major: 1, minor: 1, upgrade: "h2c"},
+		{name: "HTTP/1.0 WebSocket", target: "http://example.test/", major: 1, upgrade: "websocket"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := New(time.Second, 0, nil).(*component)
+			defer h.Close()
+			h.Transport = roundTripperFunc(func(*http.Request) (*http.Response, error) {
+				t.Error("unsupported request reached the outbound transport")
+				return nil, errors.New("unexpected request")
+			})
+			r := httptest.NewRequest(http.MethodGet, tt.target, nil)
+			r.Proto = fmt.Sprintf("HTTP/%d.%d", tt.major, tt.minor)
+			r.ProtoMajor, r.ProtoMinor = tt.major, tt.minor
+			if tt.upgrade != "" {
+				r.Header.Set("Connection", "Upgrade")
+				r.Header.Set("Upgrade", tt.upgrade)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("response status = %d, want 400", w.Code)
+			}
+		})
 	}
 }

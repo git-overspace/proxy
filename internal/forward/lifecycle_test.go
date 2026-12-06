@@ -2,52 +2,15 @@ package forward
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"sync"
 	"testing"
 	"time"
 )
-
-func TestForwardDialTimeout(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, "upstream response")
-	}))
-	defer upstream.Close()
-	proxyURL, err := url.Parse(upstream.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tt := range []struct {
-		name        string
-		dialTimeout time.Duration
-		wantStatus  int
-	}{
-		{name: "expired dial timeout", dialTimeout: time.Nanosecond, wantStatus: http.StatusBadGateway},
-		{name: "positive dial timeout", dialTimeout: time.Second, wantStatus: http.StatusOK},
-		{name: "zero disables timeout", wantStatus: http.StatusOK},
-		{name: "negative disables timeout", dialTimeout: -time.Second, wantStatus: http.StatusOK},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			proxyHandler := New(tt.dialTimeout, 0, proxyURL)
-			defer proxyHandler.Close()
-			request := httptest.NewRequest(http.MethodGet, "http://example.test/resource", nil)
-			request.RemoteAddr = "127.0.0.1:12345"
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			response := httptest.NewRecorder()
-			proxyHandler.ServeHTTP(response, request.WithContext(ctx))
-			if response.Code != tt.wantStatus {
-				t.Fatalf("response status = %d, want %d", response.Code, tt.wantStatus)
-			}
-			if tt.wantStatus == http.StatusOK && response.Body.String() != "upstream response" {
-				t.Fatalf("response body = %q, want upstream response", response.Body.String())
-			}
-		})
-	}
-}
 
 func TestForwardLifecycle(t *testing.T) {
 	for _, method := range []struct {
@@ -153,5 +116,83 @@ func TestForwardLifecycle(t *testing.T) {
 				t.Fatalf("active response after cleanup = %d %q", response.Code, response.Body.String())
 			}
 		})
+	}
+}
+
+func TestWebSocketShutdown(t *testing.T) {
+	ctx, h, client, reader, backendDone := openWebSocket(t)
+	waiting, stopped := shutdownUpgrade(h, ctx)
+	awaitUpgradeShutdown(t, ctx, waiting, stopped)
+
+	// Штатный обмен продолжается, пока Shutdown ожидает закрытия сеанса.
+	checkWebSocketEcho(t, client, reader)
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("Shutdown: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Shutdown did not return after closing the session")
+	}
+	checkUpgradeBackendClosed(t, ctx, backendDone)
+}
+
+func TestWebSocketForcedClose(t *testing.T) {
+	ctx, h, client, reader, backendDone := openWebSocket(t)
+	expired, cancel := context.WithDeadline(ctx, time.Now())
+	defer cancel()
+	if err := h.Shutdown(expired); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Shutdown = %v, want DeadlineExceeded", err)
+	}
+	checkWebSocketEcho(t, client, reader)
+
+	waiting, stopped := shutdownUpgrade(h, ctx)
+	awaitUpgradeShutdown(t, ctx, waiting, stopped)
+	if err := h.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if _, err := reader.ReadByte(); err != io.EOF {
+		t.Fatalf("client read after Close = %v, want EOF", err)
+	}
+	checkUpgradeBackendClosed(t, ctx, backendDone)
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatalf("concurrent Shutdown: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Shutdown did not return after Close")
+	}
+}
+
+type upgradeWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (ctx *upgradeWaitContext) Done() <-chan struct{} {
+	ctx.once.Do(func() { close(ctx.waiting) })
+	return ctx.Context.Done()
+}
+
+func shutdownUpgrade(h ForwardHandler, ctx context.Context) (<-chan struct{}, <-chan error) {
+	waiting := make(chan struct{})
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.Shutdown(&upgradeWaitContext{Context: ctx, waiting: waiting}) }()
+	return waiting, stopped
+}
+
+func awaitUpgradeShutdown(t *testing.T, ctx context.Context, waiting <-chan struct{}, stopped <-chan error) {
+	t.Helper()
+	select {
+	case <-waiting:
+	case err := <-stopped:
+		t.Fatalf("Shutdown returned with an active session: %v", err)
+	case <-ctx.Done():
+		t.Fatal("Shutdown did not start waiting")
 	}
 }

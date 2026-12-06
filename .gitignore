@@ -1,0 +1,16 @@
+*.test
+coverage.out
+coverage.html
+*.prof
+
+.aws/
+.codex/
+.idea/
+.vscode/
+*.swp
+*.swo
+
+.DS_Store
+Thumbs.db
+
+_*

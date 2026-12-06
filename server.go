@@ -3,22 +3,38 @@ package proxy
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 
 	"git.overspace/utils/lifecycle"
+	"git.overspace/utils/log"
 )
 
-// Server объединяет HTTP-сервер и управление остановкой его обработчика.
-type Server struct {
-	// Server задаёт параметры и состояние HTTP-сервера.
+type server struct {
 	http.Server
-	lifeCycle lifecycle.LifeCycle
+	lc lifecycle.LifeCycle
+}
+
+// New создает экземпляр HTTP-proxy сервера.
+func New(proxyFactory Factory, cf ConfigFactory, log log.Logger) (*server, error) {
+	proxyHandler, err := proxyFactory(cf, log)
+	if err != nil {
+		return nil, fmt.Errorf("proxy handler: %v", err)
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	return &server{
+		Server: http.Server{
+			Handler:   proxyHandler,
+			Protocols: protocols,
+		},
+	}, nil
 }
 
 // AsyncServe запускает приём запросов на заданном адресе в отдельной гороутине.
 // Возвращённый канал передаёт ошибки и закрывается после завершения метода.
-func (s *Server) AsyncServe(listener net.Listener) <-chan error {
+func (s *server) AsyncServe(listener net.Listener) <-chan error {
 	ch := make(chan error, 16)
 
 	go func() {
@@ -33,18 +49,16 @@ func (s *Server) AsyncServe(listener net.Listener) <-chan error {
 	return ch
 }
 
-// Close немедленно закрывает HTTP-сервер и поддерживающий остановку обработчик.
-func (s *Server) Close() error {
-	if closable, ok := s.Handler.(lifecycle.Closable); ok {
-		return s.lifeCycle.Close(&s.Server, closable)
-	}
-	return s.lifeCycle.Close(&s.Server)
+// Close немедленно закрывает HTTP-proxy сервер.
+func (s *server) Close() error {
+	return s.lc.Close(&s.Server, s.Handler.(lifecycle.Closable))
 }
 
-// Shutdown ожидает завершения HTTP-сервера и поддерживающего остановку обработчика.
-func (s *Server) Shutdown(ctx context.Context) error {
-	if closable, ok := s.Handler.(lifecycle.Closable); ok {
-		return s.lifeCycle.Shutdown(ctx, &s.Server, closable)
+// Shutdown индицирует завершение и ожидает закрытия HTTP-proxy сервера пока не отменен.
+func (s *server) Shutdown(ctx context.Context) error {
+	err := s.lc.Shutdown(ctx, &s.Server, s.Handler.(lifecycle.Closable))
+	if !lifecycle.IsShutdownTimeout(err) {
+		return err
 	}
-	return s.lifeCycle.Shutdown(ctx, &s.Server)
+	return nil
 }

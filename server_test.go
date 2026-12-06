@@ -8,67 +8,100 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"git.overspace/utils/lifecycle"
+	"git.overspace/utils/log"
 )
 
-func TestServerStopsOptionalHandler(t *testing.T) {
-	for _, operation := range []string{"close", "shutdown"} {
-		for _, kind := range []string{"nil", "plain", "closable"} {
-			t.Run(operation+"/"+kind, func(t *testing.T) {
-				want := errors.New("handler stop failed")
-				closable := &stoppingHandler{closeErr: want, shutdownErr: want}
-				var handler http.Handler
-				switch kind {
-				case "plain":
-					handler = http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
-				case "closable":
-					handler = closable
-				}
-				server := &Server{Server: http.Server{Handler: handler}}
-				for range 2 {
-					var err error
-					if operation == "close" {
-						err = server.Close()
-					} else {
-						err = server.Shutdown(t.Context())
-					}
-					if kind == "closable" {
-						if !errors.Is(err, want) {
-							t.Fatalf("stop error = %v, want %v", err, want)
-						}
-					} else if err != nil {
-						t.Fatal(err)
-					}
-				}
-				if err := server.Server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-					t.Errorf("HTTP server after stop = %v, want ErrServerClosed", err)
-				}
-				if kind == "closable" {
-					if operation == "close" && closable.closeCalls != 1 {
-						t.Errorf("Close calls = %d, want 1", closable.closeCalls)
-					}
-					if operation == "shutdown" && (closable.shutdownCalls != 1 || closable.ctx != t.Context()) {
-						t.Error("Shutdown did not pass the context exactly once")
-					}
-				}
-			})
+type testConfig struct{}
+
+func (*testConfig) SimpleConfig() SimpleConfig { return SimpleConfig{} }
+
+func TestNew(t *testing.T) {
+	cfg := &testConfig{}
+	handler := &stoppingHandler{}
+	var calls int
+	srv, err := New(func(got ConfigFactory, logger log.Logger, _ ...Option) (Handler, error) {
+		calls++
+		if got != cfg || logger != nil {
+			t.Errorf("factory received unexpected config or logger: %v, %v", got, logger)
 		}
+		return handler, nil
+	}, cfg, nil)
+	if err != nil || srv == nil || srv.Handler != handler || calls != 1 {
+		t.Fatalf("New() = %v, %v; factory calls = %d", srv, err, calls)
+	}
+	if p := srv.Protocols; p == nil || !p.HTTP1() || p.HTTP2() || p.UnencryptedHTTP2() {
+		t.Fatalf("server protocols = %v, want HTTP/1 only", p)
+	}
+
+	want := errors.New("factory failed")
+	srv, err = New(func(ConfigFactory, log.Logger, ...Option) (Handler, error) {
+		return nil, want
+	}, cfg, nil)
+	if srv != nil || err == nil || err.Error() != "proxy handler: factory failed" {
+		t.Fatalf("New() = %v, %v; want a factory diagnostic", srv, err)
 	}
 }
 
-func TestServerCloseAfterShutdownTimeout(t *testing.T) {
-	handler := &stoppingHandler{shutdownErr: context.DeadlineExceeded}
-	server := &Server{Server: http.Server{Handler: handler}}
-	if err := server.Shutdown(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("Shutdown() = %v, want deadline", err)
+func TestServerStopsHandlerOnce(t *testing.T) {
+	for _, operation := range []string{"close", "shutdown"} {
+		t.Run(operation, func(t *testing.T) {
+			want := errors.New("handler stop failed")
+			handler := &stoppingHandler{closeErr: want, shutdownErr: want}
+			srv := newTestServer(t, handler)
+			for range 2 {
+				var err error
+				if operation == "close" {
+					err = srv.Close()
+				} else {
+					err = srv.Shutdown(t.Context())
+				}
+				if !errors.Is(err, want) {
+					t.Fatalf("stop error = %v, want %v", err, want)
+				}
+			}
+			if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+				t.Errorf("HTTP server after stop = %v, want ErrServerClosed", err)
+			}
+			if operation == "close" && handler.closeCalls != 1 {
+				t.Errorf("Close calls = %d, want 1", handler.closeCalls)
+			}
+			if operation == "shutdown" && (handler.shutdownCalls != 1 || handler.ctx != t.Context()) {
+				t.Error("Shutdown did not pass the context exactly once")
+			}
+		})
 	}
-	if handler.closeCalls != 0 {
-		t.Fatal("Shutdown unexpectedly forced handler closure")
-	}
-	if err := server.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if handler.closeCalls != 1 {
-		t.Fatalf("Close calls = %d, want 1", handler.closeCalls)
+}
+
+func TestServerShutdownErrorPolicy(t *testing.T) {
+	stopErr := errors.New("handler stop failed")
+	for _, tt := range []struct {
+		name        string
+		shutdownErr error
+		want        error
+	}{
+		{name: "deadline", shutdownErr: context.DeadlineExceeded},
+		{name: "named timeout", shutdownErr: lifecycle.ErrTimeoutExceeded},
+		{name: "cancellation", shutdownErr: context.Canceled, want: context.Canceled},
+		{name: "mixed errors", shutdownErr: errors.Join(context.DeadlineExceeded, stopErr), want: stopErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := &stoppingHandler{shutdownErr: tt.shutdownErr}
+			srv := newTestServer(t, handler)
+			if err := srv.Shutdown(t.Context()); !errors.Is(err, tt.want) {
+				t.Fatalf("Shutdown() = %v, want %v", err, tt.want)
+			}
+			if handler.closeCalls != 0 {
+				t.Fatal("Shutdown unexpectedly forced handler closure")
+			}
+			if err := srv.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if handler.closeCalls != 1 {
+				t.Fatalf("Close calls = %d, want 1", handler.closeCalls)
+			}
+		})
 	}
 }
 
@@ -82,7 +115,7 @@ func TestServerAsyncServeAcceptFailure(t *testing.T) {
 	}
 	closeErr := errors.New("handler close failed")
 	handler := &stoppingHandler{closeErr: closeErr}
-	server := &Server{Server: http.Server{Handler: handler}}
+	server := newTestServer(t, handler)
 	t.Cleanup(func() { server.Close() })
 	result := server.AsyncServe(listener)
 	select {
@@ -170,13 +203,13 @@ func TestServerAsyncServePreservesGracefulShutdown(t *testing.T) {
 	}
 }
 
-func startAsyncTestServer(t *testing.T, handler http.Handler) (*Server, <-chan error) {
+func startAsyncTestServer(t *testing.T, handler Handler) (*server, <-chan error) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &Server{Server: http.Server{Handler: handler}}
+	server := newTestServer(t, handler)
 	t.Cleanup(func() {
 		server.Close()
 		listener.Close()
@@ -206,4 +239,31 @@ func (h *waitingServerHandler) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+func newTestServer(t *testing.T, handler Handler) *server {
+	t.Helper()
+	srv, err := New(func(ConfigFactory, log.Logger, ...Option) (Handler, error) {
+		return handler, nil
+	}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
+type stoppingHandler struct {
+	closeErr, shutdownErr     error
+	closeCalls, shutdownCalls int
+	ctx                       context.Context
+}
+
+func (*stoppingHandler) ServeHTTP(http.ResponseWriter, *http.Request) {}
+func (h *stoppingHandler) Close() error {
+	h.closeCalls++
+	return h.closeErr
+}
+func (h *stoppingHandler) Shutdown(ctx context.Context) error {
+	h.shutdownCalls++
+	h.ctx = ctx
+	return h.shutdownErr
 }

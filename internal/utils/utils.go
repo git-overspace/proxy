@@ -1,10 +1,11 @@
-package proxy
+package utils
 
 import (
 	"errors"
 	"net"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -68,4 +69,39 @@ func HasAllowedTLD(host string, allowTLD []string) bool {
 		}
 	}
 	return false
+}
+
+// SystemProxy возвращает системный прокси, если задан.
+func SystemProxy() *url.URL {
+	systemProxy := os.Getenv("HTTP_PROXY")
+	if systemProxy == "" {
+		systemProxy = os.Getenv("http_proxy")
+	}
+	if systemProxyURL, err := ValidateProxyURL(systemProxy); err == nil &&
+		(systemProxyURL.Scheme == "" || systemProxyURL.Scheme == "http") {
+		if systemProxyURL.Scheme == "" {
+			systemProxyURL.Scheme = "http"
+		}
+		return systemProxyURL
+	}
+	return nil
+}
+
+// ValidateDomainName проверяет синтаксис нормализованного доменного имени без DNS-запросов.
+func ValidateDomainName(name string) error {
+	if name == "" || len(name) > 253 {
+		return errors.New("invalid domain name")
+	}
+	for label := range strings.SplitSeq(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return errors.New("invalid domain name")
+		}
+		for _, c := range label {
+			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
+				continue
+			}
+			return errors.New("invalid domain name")
+		}
+	}
+	return nil
 }

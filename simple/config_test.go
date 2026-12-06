@@ -1,16 +1,18 @@
-package proxy
+package simple
 
 import (
 	"net/url"
 	"testing"
 	"time"
+
+	"git.overspace/proxy"
 )
 
 func TestConfigDefaults(t *testing.T) {
 	for _, timeout := range []time.Duration{0, -time.Second, time.Millisecond} {
 		t.Run(timeout.String(), func(t *testing.T) {
-			input := Config{DialTimeout: timeout, IdleTimeout: timeout, KeepAliveTimeout: timeout}
-			got, err := input.newConfig()
+			input := proxy.SimpleConfig{TimeoutConfig: proxy.TimeoutConfig{DialTimeout: timeout, IdleTimeout: timeout, KeepAliveTimeout: timeout}}
+			got, err := normalizeCfg(input)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -23,9 +25,12 @@ func TestConfigDefaults(t *testing.T) {
 
 func TestConfigCustomValues(t *testing.T) {
 	upstream := &url.URL{Host: "PROXY.TEST:3128", User: url.UserPassword("user", "password"), Path: "/ignored"}
-	input := Config{DialTimeout: 3 * time.Second, IdleTimeout: 90 * time.Second, KeepAliveTimeout: 30 * time.Second, ProxyURL: upstream}
+	input := proxy.SimpleConfig{
+		TimeoutConfig: proxy.TimeoutConfig{DialTimeout: 3 * time.Second, IdleTimeout: 90 * time.Second, KeepAliveTimeout: 30 * time.Second},
+		ProxyURL:      upstream,
+	}
 	before := input
-	got, err := input.newConfig()
+	got, err := normalizeCfg(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +45,7 @@ func TestConfigCustomValues(t *testing.T) {
 	}
 }
 
-func TestNewRejectsInvalidProxy(t *testing.T) {
+func TestProxyRejectsInvalidConfig(t *testing.T) {
 	for _, upstream := range []*url.URL{
 		{Scheme: "https", Host: "proxy.test:3128"},
 		{Scheme: "socks5", Host: "proxy.test:1080"},
@@ -48,9 +53,9 @@ func TestNewRejectsInvalidProxy(t *testing.T) {
 		{Scheme: "http", Host: "proxy.test:65536"},
 	} {
 		t.Run(upstream.String(), func(t *testing.T) {
-			got, err := New(&Config{ProxyURL: upstream}, nil)
+			got, err := Proxy(testConfig{ProxyURL: upstream}, nil)
 			if err == nil || got != nil {
-				t.Fatalf("New() = %v, %v; want configuration error", got, err)
+				t.Fatalf("Proxy() = %v, %v; want configuration error", got, err)
 			}
 		})
 	}

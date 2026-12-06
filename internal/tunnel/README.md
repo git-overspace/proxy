@@ -37,7 +37,7 @@
 Из корня проекта:
 
 ```sh
-go test ./tunnel
+go test ./internal/tunnel
 go test ./...
 ```
 

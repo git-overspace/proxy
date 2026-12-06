@@ -1,6 +1,0 @@
-github.com/git-overspace/utils v0.0.0-20261205181952-de5347da0b47 h1:CBxpXWPY/b5hMze2qHfCw6iLcoSg8bYra8UFhcRVcto=
-github.com/git-overspace/utils v0.0.0-20261205181952-de5347da0b47/go.mod h1:dsmfLry/kTUjFCt7PoiRpcGJI3ERBLTs1jW4VC8oJnw=
-github.com/go-viper/mapstructure/v2 v2.5.0 h1:vM5IJoUAy3d7zRSVtIwQgBj7BiWtMPfmPEgAXnvj1Ro=
-github.com/go-viper/mapstructure/v2 v2.5.0/go.mod h1:oJDH3BJKyqBA2TXFhDsKDGDTlndYOZ6rGS0BRZIxGhM=
-github.com/pelletier/go-toml v1.9.5 h1:4yBQzkHv+7BHq2PQUZF3Mx0IYxG7LsP222s7Agd3ve8=
-github.com/pelletier/go-toml v1.9.5/go.mod h1:u1nR/EPcESfeI/szUZKdtJ0xRNbUoANCkoOuaOx1Y+c=
