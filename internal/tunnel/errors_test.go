@@ -152,37 +152,41 @@ func TestServeTunnelWithoutDialTimeout(t *testing.T) {
 }
 
 func TestServeTunnelTimeoutResponse(t *testing.T) {
-	address := tcpPeer(t, func(conn net.Conn) error {
-		if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
-			return err
-		}
-		var data [1]byte
-		_, err := conn.Read(data[:])
-		if err != io.EOF {
-			return fmt.Errorf("upstream not closed after setup timeout: %v", err)
-		}
-		return nil
-	})
-	server, client := net.Pipe()
-	defer server.Close()
-	defer client.Close()
-	client.SetDeadline(time.Now().Add(3 * time.Second))
-	h := New(200*time.Millisecond, 0, &url.URL{Scheme: "http", Host: address})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		serveTestTunnel(h, server, "example.test:443")
-	}()
-	response, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		t.Fatal(err)
+	for _, scheme := range []string{"http", "https", "socks5"} {
+		t.Run(scheme, func(t *testing.T) {
+			t.Parallel()
+			address := tcpPeer(t, func(conn net.Conn) error {
+				reader, err := readSetupRequest(conn, scheme)
+				if err != nil {
+					return err
+				}
+				if _, err := io.Copy(io.Discard, reader); err != nil {
+					return fmt.Errorf("upstream not closed after setup timeout: %w", err)
+				}
+				return nil
+			})
+			server, client := net.Pipe()
+			defer server.Close()
+			defer client.Close()
+			client.SetDeadline(time.Now().Add(3 * time.Second))
+			h := New(200*time.Millisecond, 0, &url.URL{Scheme: scheme, Host: address})
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				serveTestTunnel(h, server, "example.test:443")
+			}()
+			response, err := http.ReadResponse(bufio.NewReader(client), &http.Request{Method: http.MethodConnect})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			body, err := io.ReadAll(response.Body)
+			if err != nil || response.StatusCode != http.StatusGatewayTimeout || string(body) != "Gateway Timeout\n" {
+				t.Fatalf("setup timeout response = %d %q, %v", response.StatusCode, body, err)
+			}
+			waitTunnel(t, done)
+		})
 	}
-	defer response.Body.Close()
-	body, err := io.ReadAll(response.Body)
-	if err != nil || response.StatusCode != http.StatusGatewayTimeout || string(body) != "Gateway Timeout\n" {
-		t.Fatalf("setup timeout response = %d %q, %v", response.StatusCode, body, err)
-	}
-	waitTunnel(t, done)
 }
 
 func TestResponseErrorClosedClient(t *testing.T) {

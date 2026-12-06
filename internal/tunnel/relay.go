@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+type closeWriter interface{ CloseWrite() error }
+
 func (h *component) relay(client, remote net.Conn, clientReader, remoteReader io.Reader) {
 	closeBoth := func() {
 		client.Close()
@@ -23,7 +25,7 @@ func (h *component) relay(client, remote net.Conn, clientReader, remoteReader io
 		defer func() { done <- struct{}{} }()
 		_, err := io.Copy(activityWriter{dst, timer, h.idleTimeout}, src)
 		if err == nil {
-			if writer, ok := dst.(interface{ CloseWrite() error }); ok && writer.CloseWrite() == nil {
+			if writer, ok := dst.(closeWriter); ok && writer.CloseWrite() == nil {
 				return
 			}
 		}

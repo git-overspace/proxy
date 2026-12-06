@@ -47,8 +47,7 @@ func TestConfigCustomValues(t *testing.T) {
 
 func TestProxyRejectsInvalidConfig(t *testing.T) {
 	for _, upstream := range []*url.URL{
-		{Scheme: "https", Host: "proxy.test:3128"},
-		{Scheme: "socks5", Host: "proxy.test:1080"},
+		{Scheme: "socks4", Host: "proxy.test:1080"},
 		{Scheme: "http", Host: "proxy.test"},
 		{Scheme: "http", Host: "proxy.test:65536"},
 	} {

@@ -3,6 +3,7 @@ package tunnel
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -24,19 +25,30 @@ func (h *component) dial(ctx context.Context, target string) (net.Conn, io.Reade
 		conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", target)
 		return conn, conn, err
 	}
-	switch strings.ToLower(h.proxyURL.Scheme) {
-	case "http":
-		return h.dialHTTP(ctx, target)
+	scheme := strings.ToLower(h.proxyURL.Scheme)
+	switch scheme {
+	case "socks5", "socks5h":
+		conn, err := dialSOCKS5(ctx, h.proxyURL, target)
+		return conn, conn, err
+	case "http", "https":
+		dial := (&net.Dialer{}).DialContext
+		if scheme == "https" {
+			dial = (&tls.Dialer{Config: &tls.Config{
+				ServerName: h.proxyURL.Hostname(),
+				NextProtos: []string{"http/1.1"},
+			}}).DialContext
+		}
+		conn, err := dial(ctx, "tcp", h.proxyURL.Host)
+		if err != nil {
+			return nil, nil, err
+		}
+		return dialHTTP(ctx, conn, target, h.proxyURL.User)
 	default:
 		return nil, nil, fmt.Errorf("unsupported proxy scheme: %s", h.proxyURL.Scheme)
 	}
 }
 
-func (h *component) dialHTTP(ctx context.Context, target string) (net.Conn, io.Reader, error) {
-	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", h.proxyURL.Host)
-	if err != nil {
-		return nil, nil, err
-	}
+func dialHTTP(ctx context.Context, conn net.Conn, target string, user *url.Userinfo) (net.Conn, io.Reader, error) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	request := &http.Request{
 		Method: http.MethodConnect,
@@ -44,13 +56,14 @@ func (h *component) dialHTTP(ctx context.Context, target string) (net.Conn, io.R
 		Host:   target,
 		Header: make(http.Header),
 	}
-	if user := h.proxyURL.User; user != nil {
+	if user != nil {
 		password, _ := user.Password()
 		credentials := base64.StdEncoding.EncodeToString([]byte(user.Username() + ":" + password))
 		request.Header.Set("Proxy-Authorization", "Basic "+credentials)
 	}
 	reader := bufio.NewReader(conn)
-	for err = request.Write(conn); err == nil; {
+	err := request.Write(conn)
+	for err == nil {
 		var response *http.Response
 		response, err = http.ReadResponse(reader, request)
 		if err != nil {

@@ -16,16 +16,6 @@ import (
 
 type capturedLogger struct{ *log.Logger }
 
-type upstreamConfig struct{ url *url.URL }
-
-func (c upstreamConfig) SimpleConfig() proxy.SimpleConfig {
-	return proxy.SimpleConfig{ProxyURL: c.url}
-}
-
-func (c upstreamConfig) SelectiveConfig() proxy.SelectiveConfig {
-	return proxy.SelectiveConfig{Rules: map[string]string{"*": "PROXY=" + c.url.String()}}
-}
-
 func TestServerAndForwardingUseConfiguredLogger(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic(http.ErrAbortHandler)

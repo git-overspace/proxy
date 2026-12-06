@@ -1,7 +1,6 @@
 package simple
 
 import (
-	"errors"
 	"net/url"
 	"time"
 
@@ -23,22 +22,9 @@ func normalizeCfg(c proxy.SimpleConfig) (*componentCfg, error) {
 		keepAliveTimeout: max(c.KeepAliveTimeout, 15*time.Second),
 		proxyURL:         c.ProxyURL,
 	}
-	return &cfg, cfg.validate()
-}
-func (c *componentCfg) validate() error {
 	var err error
-	if c.proxyURL != nil {
-		c.proxyURL, err = utils.ValidateProxyURL(c.proxyURL.String())
-		if err != nil {
-			return err
-		}
-		if c.proxyURL.Scheme != "" {
-			if c.proxyURL.Scheme != "http" {
-				return errors.New("only http scheme support")
-			}
-		} else {
-			c.proxyURL.Scheme = "http"
-		}
+	if cfg.proxyURL != nil {
+		cfg.proxyURL, err = utils.ValidateProxyURL(cfg.proxyURL.String())
 	}
-	return nil
+	return &cfg, err
 }

@@ -38,7 +38,11 @@ func Proxy(cf proxy.ConfigFactory, log log.Logger, options ...proxy.Option) (pro
 		return nil, fmt.Errorf("config: %w", err)
 	}
 
-	selector, err := opts.selectorFactory(cfg.rules)
+	factory := opts.selectorFactory
+	if factory == nil {
+		factory = newSelector
+	}
+	selector, err := factory(cfg.rules)
 	if err != nil {
 		return nil, fmt.Errorf("selector: %w", err)
 	}
@@ -52,12 +56,21 @@ func Proxy(cf proxy.ConfigFactory, log log.Logger, options ...proxy.Option) (pro
 			},
 		},
 	}
-	for _, proxy := range selector.Upstreams() {
-		if proxy != nil {
-			c.routes[proxy] = route{
-				connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleConnTimeout, proxy),
-				forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, proxy, log),
+	for _, key := range selector.Upstreams() {
+		if key == nil {
+			continue
+		}
+		upstream := key
+		if opts.selectorFactory != nil {
+			// Ключ должен оставаться указателем, возвращаемым пользовательским селектором.
+			upstream, err = utils.ValidateProxyURL(key.String())
+			if err != nil {
+				return nil, fmt.Errorf("selector upstream: %w", err)
 			}
+		}
+		c.routes[key] = route{
+			connectHandler: tunnel.New(cfg.dialTimeout, cfg.idleConnTimeout, upstream),
+			forwardHandler: forward.New(cfg.dialTimeout, cfg.keepAliveTimeout, upstream, log),
 		}
 	}
 	return &c, nil

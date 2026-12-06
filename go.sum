@@ -1,2 +1,4 @@
-github.com/git-overspace/utils v0.9.1 h1:7OM5RcN2gh2bgnnW3aJ9miK1C4xoJdHQP3A3tGRKd6k=
-github.com/git-overspace/utils v0.9.1/go.mod h1:dsmfLry/kTUjFCt7PoiRpcGJI3ERBLTs1jW4VC8oJnw=
+github.com/git-overspace/utils v0.9.2 h1:1jAFXmKFxtL/FrJFBi6pkyh+m6x2hnA8uV7pYXaHvzo=
+github.com/git-overspace/utils v0.9.2/go.mod h1:6GP+HOigSutRtfWaJV1Y98AeFe40GDekwy+CG/rlGtM=
+golang.org/x/net v0.63.0 h1:HCoTmNh9EpD1PpK8gBNFY4gcTY4N+KQEO8ylfIKqFJ0=
+golang.org/x/net v0.63.0/go.mod h1:15JLg3IX1bLjHK264EZQEbIpTiR/KVLuo9CTRWd0pig=

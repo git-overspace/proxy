@@ -54,7 +54,10 @@ func TestSystemProxy(t *testing.T) {
 		{name: "lowercase fallback", lower: "LOWER.test:3128", want: "http://lower.test:3128"},
 		{name: "uppercase takes precedence", upper: "http://UPPER.test:3128", lower: "lower.test:3128", want: "http://upper.test:3128"},
 		{name: "invalid uppercase does not fall back", upper: "upper.test", lower: "lower.test:3128"},
-		{name: "unsupported scheme", upper: "https://upper.test:3128"},
+		{name: "HTTPS", upper: "https://upper.test:8443", want: "https://upper.test:8443"},
+		{name: "SOCKS5", upper: "socks5://upper.test:1080", want: "socks5://upper.test:1080"},
+		{name: "SOCKS5 with remote resolution", lower: "socks5h://lower.test:1080", want: "socks5h://lower.test:1080"},
+		{name: "unsupported scheme", upper: "socks4://upper.test:1080", lower: "lower.test:3128"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HTTP_PROXY", tt.upper)

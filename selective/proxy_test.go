@@ -101,9 +101,15 @@ func TestProxyRejectsInvalidConfiguration(t *testing.T) {
 	}{
 		{"default rule", "default rule:", testConfig{Rules: map[string]string{"*": "INVALID"}}, nil},
 		{"empty default rule", "default rule:", testConfig{Rules: map[string]string{"*": ""}}, nil},
+		{"unsupported default upstream", "unsupported proxy scheme", testConfig{Rules: map[string]string{"*": "PROXY=socks4://proxy.test:1080"}}, nil},
 		{"domain rule", "selector:", testConfig{Rules: map[string]string{"*.example.test": "DIRECT"}}, nil},
 		{"custom selector", factoryErr.Error(), testConfig{Rules: map[string]string{}}, []proxy.Option{
 			WithSelector(func(map[string]string) (Selector, error) { return nil, factoryErr }),
+		}},
+		{"unsupported custom upstream", "selector upstream: unsupported proxy scheme", testConfig{}, []proxy.Option{
+			WithSelector(func(map[string]string) (Selector, error) {
+				return fixedUpstreamSelector{&url.URL{Scheme: "socks4", Host: "proxy.test:1080"}}, nil
+			}),
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -112,6 +118,37 @@ func TestProxyRejectsInvalidConfiguration(t *testing.T) {
 				t.Fatalf("Proxy() = %v, %v; want error containing %q", h, err, tt.diagnostic)
 			}
 		})
+	}
+}
+
+type fixedUpstreamSelector struct{ url *url.URL }
+
+func (s fixedUpstreamSelector) SelectFor(string) Rule {
+	return Rule{Decision: Upstream, Payload: s.url}
+}
+
+func (s fixedUpstreamSelector) Upstreams() []*url.URL { return []*url.URL{s.url} }
+
+func TestProxyPreservesCustomUpstreamKey(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer upstream.Close()
+	key := &url.URL{Host: upstream.Listener.Addr().String()}
+	h, err := Proxy(testConfig{}, nil, WithSelector(func(map[string]string) (Selector, error) {
+		return fixedUpstreamSelector{key}, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("custom upstream returned %d, want %d", w.Code, http.StatusAccepted)
+	}
+	if key.Scheme != "" {
+		t.Fatal("proxy changed selector's URL")
 	}
 }
 

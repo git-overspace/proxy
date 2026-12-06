@@ -2,6 +2,7 @@ package utils
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -31,8 +32,16 @@ func ValidateProxyURL(value string) (*url.URL, error) {
 	if _, err := net.LookupPort("tcp", u.Port()); err != nil {
 		return nil, err
 	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "":
+		scheme = "http"
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, fmt.Errorf("unsupported proxy scheme: %q", scheme)
+	}
 	return &url.URL{
-		Scheme:   strings.ToLower(u.Scheme),
+		Scheme:   scheme,
 		User:     u.User,
 		Host:     strings.ToLower(u.Host),
 		OmitHost: false,
@@ -77,14 +86,8 @@ func SystemProxy() *url.URL {
 	if systemProxy == "" {
 		systemProxy = os.Getenv("http_proxy")
 	}
-	if systemProxyURL, err := ValidateProxyURL(systemProxy); err == nil &&
-		(systemProxyURL.Scheme == "" || systemProxyURL.Scheme == "http") {
-		if systemProxyURL.Scheme == "" {
-			systemProxyURL.Scheme = "http"
-		}
-		return systemProxyURL
-	}
-	return nil
+	u, _ := ValidateProxyURL(systemProxy)
+	return u
 }
 
 // ValidateDomainName проверяет синтаксис нормализованного доменного имени без DNS-запросов.

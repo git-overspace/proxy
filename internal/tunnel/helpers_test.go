@@ -2,7 +2,9 @@ package tunnel
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -100,5 +102,34 @@ func waitTunnel(t *testing.T, done <-chan struct{}) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("tunnel did not stop")
+	}
+}
+
+func readSetupRequest(conn net.Conn, scheme string) (io.Reader, error) {
+	switch scheme {
+	case "https":
+		var record [5]byte
+		if _, err := io.ReadFull(conn, record[:]); err != nil {
+			return nil, err
+		}
+		if record[0] != 22 {
+			return nil, errors.New("expected a TLS handshake record")
+		}
+		// Прочитываем ClientHello, но не отправляем ответ.
+		_, err := io.CopyN(io.Discard, conn, int64(binary.BigEndian.Uint16(record[3:])))
+		return conn, err
+	case "socks5":
+		var greeting [3]byte
+		if _, err := io.ReadFull(conn, greeting[:]); err != nil {
+			return nil, err
+		}
+		if greeting != [3]byte{5, 1, 0} {
+			return nil, errors.New("expected a SOCKS5 greeting without authentication")
+		}
+		return conn, nil
+	default:
+		reader := bufio.NewReader(conn)
+		_, err := http.ReadRequest(reader)
+		return reader, err
 	}
 }

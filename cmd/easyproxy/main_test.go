@@ -42,7 +42,7 @@ func TestCLI(t *testing.T) {
 		{name: "positional argument", args: []string{"unexpected"}, code: 1, want: []string{"Usage:"}},
 		{name: "invalid address", args: []string{"-addr", "127.0.0.1:65536"}, code: 1, want: []string{"Cannot load config:", "-addr"}},
 		{name: "invalid proxy", args: []string{"-proxy", "http://proxy.test"}, code: 1, want: []string{"Cannot load config:", "-proxy"}},
-		{name: "unsupported proxy scheme", args: []string{"-proxy", "https://proxy.test:3128"}, code: 1, want: []string{"Fail app:", "only http scheme"}},
+		{name: "unsupported proxy scheme", args: []string{"-proxy", "socks4://user:test-password@proxy.test:1080"}, code: 1, want: []string{"Cannot load config:", "unsupported proxy scheme"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -139,12 +139,15 @@ func TestLoadConfig(t *testing.T) {
 		{name: "defaults", wantAddress: "[::1]:8080"},
 		{name: "empty address preserves default", args: []string{"-addr="}, wantAddress: "[::1]:8080"},
 		{name: "environment default", envProxy: "env.test:3128", wantAddress: "[::1]:8080", wantProxy: "http://env.test:3128"},
-		{name: "explicit flags override defaults", args: []string{"-addr", "127.0.0.1:0", "-proxy", "cli.test:8080"}, envProxy: "env.test:3128", wantAddress: "127.0.0.1:0", wantProxy: "//cli.test:8080"},
+		{name: "explicit flags override defaults", args: []string{"-addr", "127.0.0.1:0", "-proxy", "cli.test:8080"}, envProxy: "env.test:3128", wantAddress: "127.0.0.1:0", wantProxy: "http://cli.test:8080"},
+		{name: "HTTPS from environment", envProxy: "https://env.test:8443", wantAddress: "[::1]:8080", wantProxy: "https://env.test:8443"},
+		{name: "explicit SOCKS5", args: []string{"-proxy=socks5h://cli.test:1080"}, wantAddress: "[::1]:8080", wantProxy: "socks5h://cli.test:1080"},
+		{name: "unsupported environment proxy is ignored", envProxy: "socks4://env.test:1080", wantAddress: "[::1]:8080"},
 		{name: "zero disables environment default", args: []string{"-proxy=0"}, envProxy: "env.test:3128", wantAddress: "[::1]:8080"},
 		{name: "n disables environment default", args: []string{"-proxy=n"}, envProxy: "env.test:3128", wantAddress: "[::1]:8080"},
 		{name: "no disables environment default", args: []string{"-proxy=no"}, envProxy: "env.test:3128", wantAddress: "[::1]:8080"},
 		{name: "uppercase NO disables environment default", args: []string{"-proxy=NO"}, envProxy: "env.test:3128", wantAddress: "[::1]:8080"},
-		{name: "n-prefixed host works without scheme", args: []string{"-proxy=Node.test:3128"}, envProxy: "env.test:3128", wantAddress: "[::1]:8080", wantProxy: "//node.test:3128"},
+		{name: "n-prefixed host works without scheme", args: []string{"-proxy=Node.test:3128"}, envProxy: "env.test:3128", wantAddress: "[::1]:8080", wantProxy: "http://node.test:3128"},
 		{name: "empty proxy is invalid", args: []string{"-proxy="}, envProxy: "env.test:3128", wantError: "-proxy"},
 		{name: "invalid address", args: []string{"-addr", "127.0.0.1:65536"}, wantError: "-addr"},
 		{name: "proxy without port", args: []string{"-proxy", "http://proxy.test"}, wantError: "-proxy"},

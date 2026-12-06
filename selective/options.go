@@ -8,9 +8,7 @@ type opts struct {
 
 // applyOptions загружает и возвращает опции
 func applyOptions(options ...proxy.Option) opts {
-	o := opts{
-		selectorFactory: newSelector,
-	}
+	var o opts
 	for _, option := range options {
 		option(&o)
 	}

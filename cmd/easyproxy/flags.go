@@ -18,13 +18,13 @@ var flagProxy string
 func initFlags() {
 	var proxyDefault, proxyDefaultRedacted string
 	if systemProxy := utils.SystemProxy(); systemProxy != nil {
-		proxyDefault = utils.SystemProxy().String()
-		proxyDefaultRedacted = utils.SystemProxy().Redacted()
+		proxyDefault = systemProxy.String()
+		proxyDefaultRedacted = systemProxy.Redacted()
 	}
 
 	flag.Usage = flagsUsage()
 	flag.StringVar(&flagAddress, "addr", "[::1]:8080", "HTTP proxy listen address")
-	flag.StringVar(&flagProxy, "proxy", proxyDefault, "upstream HTTP proxy URL")
+	flag.StringVar(&flagProxy, "proxy", proxyDefault, "upstream proxy URL (http, https, socks5, socks5h)")
 	flag.Lookup("proxy").DefValue = proxyDefaultRedacted
 	flag.CommandLine.Parse(os.Args[1:])
 	if flag.NArg() > 0 {
@@ -55,7 +55,7 @@ func applyFlags(cfg *Config) error {
 			if u, err := utils.ValidateProxyURL(flagProxy); err == nil {
 				cfg.ProxyURL = u
 			} else {
-				return fmt.Errorf("`-proxy` flag: wrong value")
+				return fmt.Errorf("`-proxy` flag: %w", err)
 			}
 		} else {
 			cfg.ProxyURL = nil

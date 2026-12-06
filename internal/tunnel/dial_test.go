@@ -43,7 +43,7 @@ func TestDialDirect(t *testing.T) {
 }
 
 func TestDialUnsupportedProxy(t *testing.T) {
-	for _, scheme := range []string{"https", "socks5", ""} {
+	for _, scheme := range []string{"socks4", "ftp", ""} {
 		t.Run(scheme, func(t *testing.T) {
 			h := &component{proxyURL: &url.URL{Scheme: scheme, Host: "proxy.test:8080"}}
 			conn, reader, err := h.dial(t.Context(), "example.test:443")
@@ -55,7 +55,12 @@ func TestDialUnsupportedProxy(t *testing.T) {
 }
 
 func TestDialCanceled(t *testing.T) {
-	for _, proxyURL := range []*url.URL{nil, {Scheme: "http", Host: "127.0.0.1:1"}} {
+	for _, proxyURL := range []*url.URL{
+		nil,
+		{Scheme: "http", Host: "127.0.0.1:1"},
+		{Scheme: "https", Host: "127.0.0.1:1"},
+		{Scheme: "socks5", Host: "127.0.0.1:1"},
+	} {
 		t.Run(fmt.Sprint(proxyURL), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()

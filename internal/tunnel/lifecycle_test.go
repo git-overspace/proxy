@@ -178,46 +178,48 @@ func TestCloseInterruptsTunnels(t *testing.T) {
 }
 
 func TestShutdownCancelsUpstreamHandshake(t *testing.T) {
-	for _, force := range []bool{false, true} {
-		t.Run(fmt.Sprintf("force=%t", force), func(t *testing.T) {
-			connected := make(chan struct{})
-			address := tcpPeer(t, func(conn net.Conn) error {
-				if _, err := http.ReadRequest(bufio.NewReader(conn)); err != nil {
-					return err
+	for _, scheme := range []string{"http", "https", "socks5"} {
+		for _, force := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/force=%t", scheme, force), func(t *testing.T) {
+				connected := make(chan struct{})
+				address := tcpPeer(t, func(conn net.Conn) error {
+					reader, err := readSetupRequest(conn, scheme)
+					if err != nil {
+						return err
+					}
+					close(connected)
+					if _, err := io.Copy(io.Discard, reader); err != nil {
+						return fmt.Errorf("upstream did not close after stop: %w", err)
+					}
+					return nil
+				})
+				h := New(0, 0, &url.URL{Scheme: scheme, Host: address})
+				t.Cleanup(func() { h.Close() })
+				server, client := tcpPair(t)
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					serveTestTunnel(h, server, "example.test:443")
+				}()
+				waitTunnel(t, connected)
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				var err error
+				if force {
+					err = h.Close()
+				} else {
+					err = h.Shutdown(ctx)
 				}
-				close(connected)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitTunnel(t, done)
 				var b [1]byte
-				if _, err := conn.Read(b[:]); err != io.EOF {
-					return fmt.Errorf("upstream read after stop = %v, want EOF", err)
+				if _, err := client.Read(b[:]); err != io.EOF {
+					t.Fatalf("client read after stop = %v, want EOF", err)
 				}
-				return nil
 			})
-			h := New(0, 0, &url.URL{Scheme: "http", Host: address})
-			t.Cleanup(func() { h.Close() })
-			server, client := tcpPair(t)
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				serveTestTunnel(h, server, "example.test:443")
-			}()
-			waitTunnel(t, connected)
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			var err error
-			if force {
-				err = h.Close()
-			} else {
-				err = h.Shutdown(ctx)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			waitTunnel(t, done)
-			var b [1]byte
-			if _, err := client.Read(b[:]); err != io.EOF {
-				t.Fatalf("client read after stop = %v, want EOF", err)
-			}
-		})
+		}
 	}
 }
 

@@ -127,9 +127,6 @@ func (s *selector) parseRule(value string) (*Rule, error) {
 	} else if address, ok := strings.CutPrefix(value, "PROXY="); ok {
 		if address != "" {
 			if u, err := utils.ValidateProxyURL(address); err == nil {
-				if u.Scheme == "" {
-					u.Scheme = "http"
-				}
 				if cu, ok := s.uCache[u.String()]; ok {
 					return &Rule{Decision: Upstream, Payload: cu}, err
 				}

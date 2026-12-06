@@ -53,6 +53,8 @@ shutdown_timeout = "500ms"
 "example.test" = "PROXY=proxy.example:3128"
 "api.example.test" = "DIRECT"
 "auth.example.test" = "PROXY=http://user:password@proxy.example:3128"
+"tls.example.test" = "PROXY=https://proxy.example:8443"
+"socks.example.test" = "PROXY=socks5h://proxy.example:1080"
 "reset.example.test" = "RESET"
 "xn--e1afmkfd.test" = "HTTP/410"
 
@@ -76,6 +78,7 @@ shutdown_timeout = "500ms"
 
 В правилах `PROXY=` замените демонстрационные адреса и, если нужна
 аутентификация на вышестоящем прокси, `user:password` на свои значения.
+Правило с неподдерживаемой схемой не даёт приложению запуститься.
 
 См. [приоритет правил](../../selective/README.md#ключи-и-приоритет) и
 [ограничения штатного селектора](../../selective/README.md#ограничения-и-остановка).
