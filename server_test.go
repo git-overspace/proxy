@@ -1,8 +1,11 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"sync"
@@ -10,38 +13,69 @@ import (
 	"time"
 
 	"git.overspace/utils/lifecycle"
-	"git.overspace/utils/log"
+	projectlog "git.overspace/utils/log"
 )
 
-type testConfig struct{}
-
-func (*testConfig) SimpleConfig() SimpleConfig       { return SimpleConfig{} }
-func (*testConfig) SelectiveConfig() SelectiveConfig { return SelectiveConfig{} }
-
 func TestNew(t *testing.T) {
-	cfg := &testConfig{}
 	handler := &stoppingHandler{}
+	var messages bytes.Buffer
+	logger := projectlog.New(log.New(&messages, "", 0), log.New(io.Discard, "", 0))
 	var calls int
-	srv, err := New(func(got ConfigFactory, logger log.Logger, _ ...Option) (Handler, error) {
+	srv, err := New(func() (Handler, error) {
 		calls++
-		if got != cfg || logger != nil {
-			t.Errorf("factory received unexpected config or logger: %v, %v", got, logger)
-		}
 		return handler, nil
-	}, cfg, nil)
-	if err != nil || srv == nil || srv.Handler != handler || calls != 1 {
+	}, logger)
+	if err != nil || srv == nil || calls != 1 {
 		t.Fatalf("New() = %v, %v; factory calls = %d", srv, err, calls)
 	}
-	if p := srv.Protocols; p == nil || !p.HTTP1() || p.HTTP2() || p.UnencryptedHTTP2() {
+	configured, ok := srv.(*server)
+	if !ok || configured.httpServer.Handler != handler {
+		t.Fatalf("New() returned %T with an unexpected handler", srv)
+	}
+	if p := configured.httpServer.Protocols; p == nil || !p.HTTP1() || p.HTTP2() || p.UnencryptedHTTP2() {
 		t.Fatalf("server protocols = %v, want HTTP/1 only", p)
+	}
+	if configured.httpServer.ErrorLog == nil {
+		t.Fatal("server error logger is not configured")
+	}
+	configured.httpServer.ErrorLog.Print("server diagnostic")
+	if got := messages.String(); got != "server diagnostic\n" {
+		t.Errorf("server log = %q", got)
 	}
 
 	want := errors.New("factory failed")
-	srv, err = New(func(ConfigFactory, log.Logger, ...Option) (Handler, error) {
+	srv, err = New(func() (Handler, error) {
 		return nil, want
-	}, cfg, nil)
+	}, nil)
 	if srv != nil || !errors.Is(err, want) || err.Error() != "proxy handler: factory failed" {
 		t.Fatalf("New() = %v, %v; want a factory diagnostic", srv, err)
+	}
+}
+
+func TestNewWithServer(t *testing.T) {
+	handler := &stoppingHandler{}
+	var oldErrors, serverErrors bytes.Buffer
+	logger := projectlog.New(log.New(&serverErrors, "", 0), log.New(io.Discard, "", 0))
+	httpServer := &http.Server{
+		Handler:           http.NotFoundHandler(),
+		ReadHeaderTimeout: time.Second,
+		ErrorLog:          log.New(&oldErrors, "", 0),
+	}
+	srv, err := New(func() (Handler, error) { return handler, nil }, logger, WithServer(httpServer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	configured := srv.(*server).httpServer
+	if configured != httpServer || configured.Handler != handler || configured.ReadHeaderTimeout != time.Second {
+		t.Fatal("New did not preserve the supplied server and install the factory handler")
+	}
+	configured.ErrorLog.Print("server diagnostic")
+	if got := serverErrors.String(); got != "server diagnostic\n" {
+		t.Errorf("configured error log = %q", got)
+	}
+	if got := oldErrors.String(); got != "" {
+		t.Errorf("replaced error log = %q, want no output", got)
 	}
 }
 
@@ -62,8 +96,18 @@ func TestServerStopsHandlerOnce(t *testing.T) {
 					t.Fatalf("stop error = %v, want %v", err, want)
 				}
 			}
-			if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-				t.Errorf("HTTP server after stop = %v, want ErrServerClosed", err)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			select {
+			case err, open := <-srv.AsyncServe(listener):
+				if open {
+					t.Errorf("AsyncServe after stop returned %v, want a closed channel", err)
+				}
+			case <-time.After(time.Second):
+				t.Error("AsyncServe did not stop after server closure")
 			}
 			if operation == "close" && handler.closeCalls != 1 {
 				t.Errorf("Close calls = %d, want 1", handler.closeCalls)
@@ -106,7 +150,7 @@ func TestServerShutdownErrorPolicy(t *testing.T) {
 	}
 }
 
-func TestServerAsyncServeAcceptFailure(t *testing.T) {
+func TestServerAsyncServeContinuesOnOtherListeners(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +163,8 @@ func TestServerAsyncServeAcceptFailure(t *testing.T) {
 	server := newTestServer(t, handler)
 	t.Cleanup(func() { server.Close() })
 	counted := &countedListener{Listener: listener}
-	result := server.AsyncServe(counted)
+	first, second := listenOnLoopback(t), listenOnLoopback(t)
+	result := server.AsyncServe(first, counted, second)
 	select {
 	case err, ok := <-result:
 		if !ok || !errors.Is(err, net.ErrClosed) {
@@ -128,13 +173,23 @@ func TestServerAsyncServeAcceptFailure(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("AsyncServe did not report accept failure")
 	}
-	select {
-	case _, ok := <-result:
-		if ok {
-			t.Error("AsyncServe sent more than one result")
+	transport := &http.Transport{}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+	for _, listener := range []net.Listener{first, second} {
+		response, err := client.Get("http://" + listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(time.Second):
-		t.Fatal("AsyncServe did not close its result channel after accept failure")
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Errorf("GET %s returned %d, want %d", listener.Addr(), response.StatusCode, http.StatusOK)
+		}
+	}
+	select {
+	case err, open := <-result:
+		t.Fatalf("AsyncServe ended while healthy listeners were serving: %v, open = %t", err, open)
+	default:
 	}
 	if counted.closeCalls != 1 {
 		t.Fatalf("listener Close calls = %d, want 1", counted.closeCalls)
@@ -148,6 +203,7 @@ func TestServerAsyncServeAcceptFailure(t *testing.T) {
 	if handler.closeCalls != 1 {
 		t.Errorf("handler Close calls = %d, want 1", handler.closeCalls)
 	}
+	requireServeDone(t, result)
 }
 
 type countedListener struct {
@@ -160,42 +216,29 @@ func (l *countedListener) Close() error {
 	return l.Listener.Close()
 }
 
-func TestServerAsyncServeClose(t *testing.T) {
-	handler := &stoppingHandler{closeErr: errors.New("handler close failed")}
-	server, result := startAsyncTestServer(t, handler)
-	if err := server.Close(); !errors.Is(err, handler.closeErr) {
-		t.Fatalf("Close() = %v, want handler error", err)
-	}
-	select {
-	case err, ok := <-result:
-		if ok {
-			t.Errorf("AsyncServe result = %v; want a closed channel without a serving error", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("AsyncServe did not close its result channel")
-	}
-	if handler.closeCalls != 1 {
-		t.Errorf("handler Close calls = %d, want 1", handler.closeCalls)
-	}
-}
-
 func TestServerAsyncServePreservesGracefulShutdown(t *testing.T) {
 	handler := &waitingServerHandler{
 		shutdownStarted: make(chan struct{}),
 		release:         make(chan struct{}),
 		closed:          make(chan struct{}),
 	}
-	server, result := startAsyncTestServer(t, handler)
+	listener := listenOnLoopback(t)
+	server := newTestServer(t, handler)
+	t.Cleanup(func() { server.Close() })
+	result := server.AsyncServe(listener)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	defer close(handler.release)
-	finished := make(chan error, 1)
-	go func() { finished <- server.Shutdown(ctx) }()
+	finished := make(chan struct{})
+	var shutdownErr error
+	go func() {
+		shutdownErr = server.Shutdown(ctx)
+		close(finished)
+	}()
 	t.Cleanup(func() {
 		select {
 		case <-finished:
 		case <-time.After(time.Second):
-			t.Error("Shutdown did not finish after releasing the handler")
+			t.Error("Shutdown did not finish after canceling the context")
 		}
 	})
 	select {
@@ -216,20 +259,42 @@ func TestServerAsyncServePreservesGracefulShutdown(t *testing.T) {
 		t.Error("AsyncServe forced Close while graceful Shutdown was still waiting")
 	default:
 	}
+	select {
+	case <-finished:
+		t.Fatal("Shutdown finished before the handler was released")
+	default:
+	}
+	close(handler.release)
+	select {
+	case <-finished:
+		if shutdownErr != nil {
+			t.Errorf("Shutdown() = %v, want nil", shutdownErr)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Shutdown did not finish after releasing the handler")
+	}
 }
 
-func startAsyncTestServer(t *testing.T, handler Handler) (*server, <-chan error) {
+func listenOnLoopback(t *testing.T) net.Listener {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := newTestServer(t, handler)
-	t.Cleanup(func() {
-		server.Close()
-		listener.Close()
-	})
-	return server, server.AsyncServe(listener)
+	t.Cleanup(func() { listener.Close() })
+	return listener
+}
+
+func requireServeDone(t *testing.T, result <-chan error) {
+	t.Helper()
+	select {
+	case err, open := <-result:
+		if open {
+			t.Fatalf("AsyncServe returned %v, want a closed channel", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("AsyncServe did not close its result channel")
+	}
 }
 
 type waitingServerHandler struct {
@@ -255,11 +320,12 @@ func (h *waitingServerHandler) Shutdown(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-func newTestServer(t *testing.T, handler Handler) *server {
+func newTestServer(t *testing.T, handler Handler) Proxy {
 	t.Helper()
-	srv, err := New(func(ConfigFactory, log.Logger, ...Option) (Handler, error) {
+	discard := log.New(io.Discard, "", 0)
+	srv, err := New(func() (Handler, error) {
 		return handler, nil
-	}, nil, nil)
+	}, projectlog.New(discard, discard))
 	if err != nil {
 		t.Fatal(err)
 	}

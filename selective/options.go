@@ -1,25 +1,20 @@
 package selective
 
-import "git.overspace/proxy"
+import (
+	"git.overspace/proxy/selective/selector"
+	"git.overspace/utils/opts"
+)
 
-type opts struct {
-	selectorFactory SelectorFactory
+type options struct {
+	selectorFactory selector.SelectorFactory
 }
 
-// applyOptions загружает и возвращает опции
-func applyOptions(options ...proxy.Option) opts {
-	var o opts
-	for _, option := range options {
-		option(&o)
-	}
-	return o
-}
+// Option определяет опцию функции конструктора [New].
+type Option = opts.Option[options]
 
 // WithSelector переназначает фабрику селектора правил.
-func WithSelector(selectorFactory SelectorFactory) proxy.Option {
-	return func(o any) {
-		if o, ok := o.(*opts); ok {
-			o.selectorFactory = selectorFactory
-		}
+func WithSelector(selectorFactory selector.SelectorFactory) Option {
+	return func(o *options) {
+		o.selectorFactory = selectorFactory
 	}
 }

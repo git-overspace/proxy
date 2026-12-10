@@ -6,60 +6,84 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"time"
+	"sync"
 
-	"git.overspace/proxy/internal/utils"
 	"git.overspace/utils/lifecycle"
 	"git.overspace/utils/log"
 )
 
 type server struct {
-	http.Server
-	lc lifecycle.LifeCycle
+	httpServer *http.Server
+	listeners  sync.Map
+	lc         lifecycle.LifeCycle
+	log        log.Logger
 }
 
 // New создает экземпляр HTTP-proxy сервера.
-func New(proxyFactory Factory, cf ConfigFactory, log log.Logger) (*server, error) {
-	proxyHandler, err := proxyFactory(cf, log)
+func New(proxyFactory HandlerFactory, logger log.Logger, options ...Option) (Proxy, error) {
+	opts := applyOptions(options...)
+	proxyHandler, err := proxyFactory()
 	if err != nil {
 		return nil, fmt.Errorf("proxy handler: %w", err)
 	}
-	protocols := new(http.Protocols)
-	protocols.SetHTTP1(true)
+
+	httpServer := opts.httpServer
+	if httpServer == nil {
+		httpServer = defaultHttpServer()
+	}
+	httpServer.Handler = proxyHandler
+	httpServer.ErrorLog = log.ErrorLog(logger)
+
 	return &server{
-		Server: http.Server{
-			ReadHeaderTimeout: 500 * time.Millisecond,
-			Handler:           proxyHandler,
-			Protocols:         protocols,
-			ErrorLog:          utils.StdLogger(log),
-		},
+		log:        log.Safe(logger),
+		httpServer: httpServer,
 	}, nil
 }
 
-// AsyncServe запускает приём запросов на заданном адресе в отдельной гороутине.
+// AsyncServe запускает приём запросов в отдельных гороутинах на заданных слушателях.
 // Возвращённый канал передаёт ошибки и закрывается после завершения метода.
-func (s *server) AsyncServe(listener net.Listener) <-chan error {
-	ch := make(chan error, 16)
+func (s *server) AsyncServe(listener net.Listener, listeners ...net.Listener) <-chan error {
+	var serving sync.WaitGroup
+	errCh := make(chan error, 1+len(listeners))
+
+	serve := func(listener net.Listener) {
+		s.listeners.Store(listener, struct{}{})
+
+		// Запуск прослушивания на адресе в отдельной гороутине.
+		serving.Go(func() {
+			defer s.listeners.Delete(listener)
+
+			s.log.Printf("Establishing listening on %s", listener.Addr().String())
+			if err := s.httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				// TODO: s.logger.Errorf("Fail listening on %s; %v", listener.Addr().String(), err)
+				errCh <- fmt.Errorf("ingress: %w", err)
+			}
+		})
+	}
+
+	serve(listener)
+	for _, listener := range listeners {
+		serve(listener)
+	}
 
 	go func() {
-		if err := s.Serve(listener); err != nil &&
-			!errors.Is(err, http.ErrServerClosed) {
-			ch <- err
-		}
-		close(ch)
+		serving.Wait()
+		close(errCh)
 	}()
 
-	return ch
+	return errCh
 }
 
 // Close немедленно закрывает HTTP-proxy сервер.
 func (s *server) Close() error {
-	return s.lc.Close(&s.Server, s.Handler.(lifecycle.Closable))
+	handler, _ := s.httpServer.Handler.(lifecycle.Closable)
+	return s.lc.Close(s.httpServer, handler)
 }
 
 // Shutdown инициирует завершение и ожидает закрытия HTTP-proxy сервера пока не отменен.
 func (s *server) Shutdown(ctx context.Context) error {
-	err := s.lc.Shutdown(ctx, &s.Server, s.Handler.(lifecycle.Closable))
+	handler, _ := s.httpServer.Handler.(lifecycle.Closable)
+	err := s.lc.Shutdown(ctx, s.httpServer, handler)
 	if !lifecycle.IsShutdownTimeout(err) {
 		return err
 	}

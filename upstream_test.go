@@ -25,9 +25,25 @@ import (
 	"time"
 
 	"git.overspace/proxy"
-	"git.overspace/proxy/selective"
-	"git.overspace/proxy/simple"
+	selectiveconfig "git.overspace/proxy/selective/config"
+	selectivehandler "git.overspace/proxy/selective/handler"
+	"git.overspace/proxy/selective/selector"
+	simpleconfig "git.overspace/proxy/simple/config"
+	simplehandler "git.overspace/proxy/simple/handler"
+	"git.overspace/utils/log"
 )
+
+type upstreamFactory func(*url.URL, log.Logger) (proxy.Handler, error)
+
+func simpleUpstream(upstream *url.URL, logger log.Logger) (proxy.Handler, error) {
+	return simplehandler.New(simpleconfig.SimpleConfig{ProxyURL: upstream}, logger)
+}
+
+func selectiveUpstream(upstream *url.URL, logger log.Logger) (proxy.Handler, error) {
+	return selectivehandler.New(selector.New, selectiveconfig.SelectiveConfig{
+		Rules: map[string]string{"*": "PROXY=" + upstream.String()},
+	}, logger)
+}
 
 func TestHTTPSUpstream(t *testing.T) {
 	const child = "OVERSPACE_TEST_HTTPS_UPSTREAM"
@@ -92,8 +108,8 @@ func TestHTTPSUpstream(t *testing.T) {
 	upstream.User = url.UserPassword("user", "pass")
 	for _, factory := range []struct {
 		name string
-		new  proxy.Factory
-	}{{"simple", simple.Proxy}, {"selective", selective.Proxy}} {
+		new  upstreamFactory
+	}{{"simple", simpleUpstream}, {"selective", selectiveUpstream}} {
 		t.Run(factory.name, func(t *testing.T) {
 			handler, local := startUpstreamProxy(t, factory.new, upstream)
 			checkUpstreamGET(t, local, target, http.StatusOK, "HTTPS forward")
@@ -114,7 +130,7 @@ func TestHTTPSUpstream(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, local := startUpstreamProxy(t, selective.Proxy, upstream)
+			_, local := startUpstreamProxy(t, selectiveUpstream, upstream)
 			checkUpstreamGET(t, local, target, http.StatusBadGateway, "")
 			startUpstreamCONNECT(t, local, target, http.StatusBadGateway)
 		})
@@ -151,7 +167,7 @@ func TestSOCKSUpstream(t *testing.T) {
 					return err
 				}},
 			)
-			_, local := startUpstreamProxy(t, selective.Proxy, &url.URL{Scheme: tt.scheme, Host: address, User: tt.user})
+			_, local := startUpstreamProxy(t, selectiveUpstream, &url.URL{Scheme: tt.scheme, Host: address, User: tt.user})
 			checkUpstreamGET(t, local, domain, http.StatusOK, "SOCK")
 			conn, reader := startUpstreamCONNECT(t, local, ipv6, http.StatusOK)
 			if _, err := io.WriteString(conn, "ping"); err != nil {
@@ -169,7 +185,7 @@ func TestSOCKSUpstream(t *testing.T) {
 			return err
 		}})
 		upstream := &url.URL{Scheme: "socks5", Host: address}
-		handler, local := startUpstreamProxy(t, simple.Proxy, upstream)
+		handler, local := startUpstreamProxy(t, simpleUpstream, upstream)
 		conn, reader := startUpstreamCONNECT(t, local, domain, http.StatusOK)
 		if _, err := io.WriteString(conn, "ping"); err != nil {
 			t.Fatal(err)
@@ -181,14 +197,14 @@ func TestSOCKSUpstream(t *testing.T) {
 		auth := url.UserPassword("user", "test-invalid-password")
 		address := socksTestPeer(t, auth, socksTestSession{target: domain, rejectAuth: true})
 		upstream := &url.URL{Scheme: "socks5", User: auth, Host: address}
-		_, local := startUpstreamProxy(t, simple.Proxy, upstream)
+		_, local := startUpstreamProxy(t, simpleUpstream, upstream)
 		startUpstreamCONNECT(t, local, domain, http.StatusBadGateway)
 	})
 }
 
-func startUpstreamProxy(t *testing.T, factory proxy.Factory, upstream *url.URL) (proxy.Handler, *url.URL) {
+func startUpstreamProxy(t *testing.T, factory upstreamFactory, upstream *url.URL) (proxy.Handler, *url.URL) {
 	t.Helper()
-	handler, err := factory(upstreamConfig{upstream}, nil)
+	handler, err := factory(upstream, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

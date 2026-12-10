@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	logger "git.overspace/utils/log"
 )
 
 func main() {
 	initFlags()
-	logger := log.Default()
+	logger := logger.Default()
 	// Загрузка конфигурации
 	cfg, err := loadConfig(logger)
 	if err != nil {

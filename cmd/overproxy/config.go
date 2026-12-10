@@ -5,7 +5,7 @@ import (
 	"net"
 	"time"
 
-	"git.overspace/proxy"
+	"git.overspace/proxy/selective"
 	"git.overspace/utils/config"
 	"git.overspace/utils/log"
 	"github.com/pelletier/go-toml"
@@ -28,11 +28,9 @@ func (c *Config) validate() error {
 	return nil
 }
 
-func (c *Config) SimpleConfig() proxy.SimpleConfig { return proxy.SimpleConfig{} }
-
 // SelectiveConfig возвращает конфигурацию селективного обработчика HTTP-proxy запросов.
-func (c *Config) SelectiveConfig() proxy.SelectiveConfig {
-	return proxy.SelectiveConfig{
+func (c *Config) SelectiveConfig() selective.Config {
+	return selective.Config{
 		Rules: c.Rules,
 	}
 }
@@ -62,7 +60,7 @@ func (tomlFormat) Encode(values map[string]any, comments map[string]string) ([]b
 }
 
 // loadConfig загружает конфигурацию приложения.
-func loadConfig(log log.Logger) (*Config, error) {
+func loadConfig(logger log.Logger) (*Config, error) {
 	cfg := Config{
 		Address:         "[::1]:8080",
 		ShutdownTimeout: time.Millisecond * 500,
@@ -75,10 +73,10 @@ func loadConfig(log log.Logger) (*Config, error) {
 	}
 
 	if filename != "" {
-		log.Printf("Loaded configuration from: %s", filename)
+		logger.Printf("Loaded configuration from: %s", filename)
 	} else {
 		if flagConfig == "" {
-			log.Printf("Configuration file not found; used default")
+			logger.Printf("Configuration file not found; used default")
 		} else {
 			return nil, fmt.Errorf("config file %s not found", flagConfig)
 		}

@@ -93,7 +93,7 @@ func TestCLI(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
 		cmd := cli(ctx, "-addr", "127.0.0.1:0", "-proxy=0")
-		stderr, err := cmd.StderrPipe()
+		stdout, err := cmd.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,10 +103,11 @@ func TestCLI(t *testing.T) {
 		var output strings.Builder
 		var signalErr error
 		var signaled bool
-		scanner := bufio.NewScanner(stderr)
+		scanner := bufio.NewScanner(stdout)
 		for scanner.Scan() {
 			line := scanner.Text()
-			output.WriteString(line + "\n")
+			output.WriteString(line)
+			output.WriteByte('\n')
 			if _, addr, found := strings.Cut(line, "Starting listen on "); !signaled && found {
 				conn, err := net.DialTimeout("tcp", addr, time.Second)
 				if err != nil {

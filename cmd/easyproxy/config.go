@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"time"
 
-	"git.overspace/proxy"
+	"git.overspace/proxy/simple"
 )
 
 // Config задаёт адрес прослушивания, вышестоящий прокси и время на остановку.
@@ -17,11 +17,9 @@ type Config struct {
 	ShutdownTimeout time.Duration
 }
 
-func (c *Config) SelectiveConfig() proxy.SelectiveConfig { return proxy.SelectiveConfig{} }
-
 // SimpleConfig возвращает конфигурацию простого обработчика HTTP-proxy запросов.
-func (c *Config) SimpleConfig() proxy.SimpleConfig {
-	return proxy.SimpleConfig{
+func (c *Config) SimpleConfig() simple.Config {
+	return simple.Config{
 		ProxyURL: c.ProxyURL,
 	}
 }

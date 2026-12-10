@@ -5,10 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"log"
+
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+
+	logger "git.overspace/utils/log"
 )
 
 func main() {
@@ -24,7 +27,7 @@ func main() {
 	defer cancelSignal()
 
 	// Запуск приложения
-	if err := run(signalCtx, cfg, log.Default()); err != nil {
+	if err := run(signalCtx, cfg, logger.Default()); err != nil {
 		log.Fatalf("Fail app: %v", err)
 	}
 }

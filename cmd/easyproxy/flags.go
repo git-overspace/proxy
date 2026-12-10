@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"git.overspace/proxy/internal/utils"
+	"git.overspace/proxy/simple/utils"
 )
 
 var flagAddress string
