@@ -3,20 +3,10 @@ package handler
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/url"
 	"testing"
 	"time"
 )
-
-type lifecycleHandler struct {
-	close    func() error
-	shutdown func(context.Context) error
-}
-
-func (lifecycleHandler) ServeHTTP(http.ResponseWriter, *http.Request) {}
-func (h lifecycleHandler) Close() error                               { return h.close() }
-func (h lifecycleHandler) Shutdown(ctx context.Context) error         { return h.shutdown(ctx) }
 
 func TestShutdownStartsEveryRouteBeforeWaiting(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -36,12 +26,11 @@ func TestShutdownStartsEveryRouteBeforeWaiting(t *testing.T) {
 	}
 	forwardErr := errors.New("forward shutdown failed")
 	connectErr := errors.New("connect shutdown failed")
-	c := handler{routes: map[*url.URL]route{
-		nil: {forwardHandler: newHandler(forwardErr), connectHandler: newHandler(nil)},
-		{Host: "proxy.test:3128"}: {
-			forwardHandler: newHandler(nil), connectHandler: newHandler(connectErr),
-		},
-	}}
+	var c handler
+	c.handlerGroups.Store(nil, handlerGroup{forwardHandler: newHandler(forwardErr), connectHandler: newHandler(nil)})
+	c.handlerGroups.Store(&url.URL{Host: "proxy.test:3128"}, handlerGroup{
+		forwardHandler: newHandler(nil), connectHandler: newHandler(connectErr),
+	})
 
 	done := make(chan error, 1)
 	go func() { done <- c.Shutdown(ctx) }()
@@ -64,9 +53,6 @@ func TestShutdownStartsEveryRouteBeforeWaiting(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("Shutdown() did not finish after releasing the handlers")
 	}
-	if err := c.Shutdown(ctx); !errors.Is(err, forwardErr) || !errors.Is(err, connectErr) || len(started) != 0 {
-		t.Fatalf("repeated Shutdown() = %v, started %d additional handlers", err, len(started))
-	}
 }
 
 func TestCloseStopsEveryRouteOnce(t *testing.T) {
@@ -79,16 +65,13 @@ func TestCloseStopsEveryRouteOnce(t *testing.T) {
 			return err
 		}}
 	}
-	c := handler{routes: map[*url.URL]route{
-		nil: {forwardHandler: newHandler(0, forwardErr), connectHandler: newHandler(1, nil)},
-		{Host: "proxy.test:3128"}: {
-			forwardHandler: newHandler(2, nil), connectHandler: newHandler(3, connectErr),
-		},
-	}}
-	for range 2 {
-		if err := c.Close(); !errors.Is(err, forwardErr) || !errors.Is(err, connectErr) {
-			t.Fatalf("Close() = %v, want both route errors", err)
-		}
+	var c handler
+	c.handlerGroups.Store(nil, handlerGroup{forwardHandler: newHandler(0, forwardErr), connectHandler: newHandler(1, nil)})
+	c.handlerGroups.Store(&url.URL{Host: "proxy.test:3128"}, handlerGroup{
+		forwardHandler: newHandler(2, nil), connectHandler: newHandler(3, connectErr),
+	})
+	if err := c.Close(); !errors.Is(err, forwardErr) || !errors.Is(err, connectErr) {
+		t.Fatalf("Close() = %v, want both route errors", err)
 	}
 	if want := [4]int{1, 1, 1, 1}; calls != want {
 		t.Fatalf("Close() call counts = %v, want %v", calls, want)

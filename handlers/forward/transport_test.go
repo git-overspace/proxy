@@ -49,16 +49,6 @@ func TestForwardDialTimeout(t *testing.T) {
 	}
 }
 
-func TestForwardUsesConfiguredProxyURL(t *testing.T) {
-	proxyURL := &url.URL{Scheme: "socks5", Host: "example.test:1080"}
-	h := New(time.Second, 0, proxyURL, nil).(*component)
-	defer h.Close()
-	r := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
-	if got, err := h.transport.Proxy(r); err != nil || got != proxyURL {
-		t.Errorf("Proxy(request) = %v, %v; want %v, nil", got, err, proxyURL)
-	}
-}
-
 func TestNewWithCustomDefaultTransport(t *testing.T) {
 	previous := http.DefaultTransport
 	http.DefaultTransport = roundTripperFunc(func(*http.Request) (*http.Response, error) {

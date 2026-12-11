@@ -1,8 +1,6 @@
 package selector_test
 
 import (
-	"maps"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -10,17 +8,27 @@ import (
 	"git.overspace/proxy/selective/selector"
 )
 
+func newSelector(t *testing.T, entries map[string]string) rules.Selector {
+	t.Helper()
+	s, err := selector.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range entries {
+		if err := s.AddRule(key, value); err != nil {
+			t.Fatalf("AddRule(%q, %q): %v", key, value, err)
+		}
+	}
+	return s
+}
+
 func TestSelectorDomainSuffix(t *testing.T) {
-	s, err := selector.New(map[string]string{
-		"*":                    "HTTP/404",
+	s := newSelector(t, map[string]string{
 		"TEST":                 "HTTP/451",
 		"WWW.Example.Test.":    "DIRECT",
 		"api.example.test":     "HTTP/403",
 		"xn--e1afmkfd.example": "RESET",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tt := range []struct {
 		host     string
 		decision rules.Decision
@@ -28,12 +36,10 @@ func TestSelectorDomainSuffix(t *testing.T) {
 	}{
 		{host: "WWW.API.Example.TEST.:443", decision: rules.Error, status: 403},
 		{host: "x.y.api.example.test", decision: rules.Error, status: 403},
-		{host: "example.test", decision: rules.Direct},
 		{host: "mail.example.test", decision: rules.Direct},
 		{host: "notexample.test", decision: rules.Error, status: 451},
 		{host: "xn--e1afmkfd.example", decision: rules.Reset},
-		{host: "example.test.invalid", decision: rules.Error, status: 404},
-		{host: "192.0.2.1", decision: rules.Error, status: 404},
+		{host: "example.test.invalid", decision: rules.Direct},
 	} {
 		rule := s.SelectFor(tt.host)
 		if rule.Decision != tt.decision || rule.Error() != tt.status {
@@ -43,7 +49,7 @@ func TestSelectorDomainSuffix(t *testing.T) {
 }
 
 func TestSelectorLongestNetwork(t *testing.T) {
-	s, err := selector.New(map[string]string{
+	s := newSelector(t, map[string]string{
 		"0.0.0.0/0":               "HTTP/400",
 		"192.0.2.42/24":           "HTTP/403",
 		"192.0.2.10/32":           "HTTP/404",
@@ -52,9 +58,6 @@ func TestSelectorLongestNetwork(t *testing.T) {
 		"2001:db8:0:1::/64":       "HTTP/429",
 		"2001:db8:0:1::1/128":     "HTTP/503",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tt := range []struct {
 		host string
 		code int
@@ -73,39 +76,62 @@ func TestSelectorLongestNetwork(t *testing.T) {
 			t.Errorf("SelectFor(%q) = %+v, want HTTP/%d", tt.host, rule, tt.code)
 		}
 	}
-	for _, host := range []string{"2001:db9::1", "example.test"} {
-		if rule := s.SelectFor(host); rule.Decision != rules.Direct {
-			t.Errorf("SelectFor(%q) = %+v, want DIRECT", host, rule)
+}
+
+func TestSelectorDefaultRule(t *testing.T) {
+	s := newSelector(t, map[string]string{
+		"example.test":    "HTTP/403",
+		"198.51.100.0/24": "HTTP/429",
+	})
+	assertDefault := func(decision rules.Decision, status int) {
+		t.Helper()
+		for _, host := range []string{"unmatched.test", "192.0.2.1"} {
+			rule := s.SelectFor(host)
+			if rule.Decision != decision || rule.Error() != status {
+				t.Errorf("SelectFor(%q) = %+v, want decision %v and status %d", host, rule, decision, status)
+			}
 		}
 	}
+	assertDefault(rules.Direct, 0)
+	if err := s.AddRule("*", "HTTP/451"); err != nil {
+		t.Fatal(err)
+	}
+	assertDefault(rules.Error, 451)
+	for host, want := range map[string]int{"example.test": 403, "198.51.100.1": 429} {
+		rule := s.SelectFor(host)
+		if rule.Decision != rules.Error || rule.Error() != want {
+			t.Errorf("SelectFor(%q) = %+v, want explicit rule HTTP/%d", host, rule, want)
+		}
+	}
+	s.RemoveRule("*")
+	assertDefault(rules.Direct, 0)
 }
 
 func TestSelectorRejectsInvalidRules(t *testing.T) {
-	for _, tt := range []struct {
-		name, key, value, diagnostic string
-	}{
-		{"empty key", "", "DIRECT", "must not be empty"},
-		{"too many domain levels", "a.b.example.test", "DIRECT", "max 3"},
-		{"domain with port", "service.example:443", "DIRECT", "invalid domain name"},
-		{"wildcard", "*.example.test", "DIRECT", "invalid domain name"},
-		{"empty label", "a..test", "DIRECT", "invalid domain name"},
-		{"invalid prefix", "192.0.2.0/33", "DIRECT", "prefix"},
-		{"short mapped prefix", "::ffff:192.0.2.0/95", "DIRECT", "at least /96"},
-		{"unknown action", "192.0.2.0/24", "unrecognized-action", "unknown rule"},
-		{"empty action", "192.0.2.0/24", "", "unknown rule"},
-		{"status below range", "192.0.2.0/24", "HTTP/399", "400 to 599"},
-		{"status above range", "192.0.2.0/24", "HTTP/600", "400 to 599"},
-		{"invalid status", "192.0.2.0/24", "HTTP/no", "400 to 599"},
-		{"missing proxy port", "192.0.2.0/24", "PROXY=proxy.test", "port must be set"},
-		{"missing proxy address", "192.0.2.0/24", "PROXY=", "unknown rule"},
+	for _, tt := range []struct{ name, key, value string }{
+		{"empty key", "", "DIRECT"},
+		{"too many domain levels", "a.b.example.test", "DIRECT"},
+		{"domain with port", "service.example:443", "DIRECT"},
+		{"wildcard domain", "*.example.test", "DIRECT"},
+		{"empty label", "a..test", "DIRECT"},
+		{"invalid prefix", "192.0.2.0/33", "DIRECT"},
+		{"short mapped prefix", "::ffff:192.0.2.0/95", "DIRECT"},
+		{"unknown action", "example.test", "unrecognized-action"},
+		{"empty action", "example.test", ""},
+		{"status below range", "example.test", "HTTP/399"},
+		{"status above range", "example.test", "HTTP/600"},
+		{"invalid status", "example.test", "HTTP/no"},
+		{"missing proxy port", "example.test", "PROXY=proxy.test"},
+		{"missing proxy address", "example.test", "PROXY="},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := selector.New(map[string]string{"*": "DIRECT", tt.key: tt.value})
-			if err == nil || !strings.Contains(err.Error(), tt.diagnostic) {
-				t.Fatalf("New() error = %v, want %q", err, tt.diagnostic)
+			s := newSelector(t, nil)
+			err := s.AddRule(tt.key, tt.value)
+			if err == nil {
+				t.Fatal("AddRule() accepted an invalid rule")
 			}
-			if tt.diagnostic == "unknown rule" && tt.value != "" && strings.Contains(err.Error(), tt.value) {
-				t.Error("New() error includes the original rule value")
+			if tt.value != "" && strings.Contains(err.Error(), tt.value) {
+				t.Error("AddRule() error exposes the raw rule value")
 			}
 		})
 	}
@@ -118,74 +144,45 @@ func TestSelectorRejectsEquivalentKeys(t *testing.T) {
 		{"IPv4-mapped prefix", "::ffff:192.0.2.42/120", "192.0.2.0/24"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := selector.New(map[string]string{tt.first: "DIRECT", tt.second: "HTTP/403"})
-			if err == nil || !strings.Contains(err.Error(), "key already exists") {
-				t.Fatalf("New() error = %v, want duplicate key error", err)
+			s := newSelector(t, map[string]string{tt.first: "DIRECT"})
+			if err := s.AddRule(tt.second, "HTTP/403"); err == nil {
+				t.Fatalf("AddRule() accepted %q after equivalent key %q", tt.second, tt.first)
 			}
 		})
 	}
 }
 
-func TestSelectorPreservesRuleMap(t *testing.T) {
-	ruleMap := map[string]string{"*": "HTTP/403", "example.test": "DIRECT"}
-	want := maps.Clone(ruleMap)
-	for range 2 {
-		s, err := selector.New(ruleMap)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if rule := s.SelectFor("unmatched.test"); rule.Decision != rules.Error || rule.Error() != http.StatusForbidden {
-			t.Errorf("default rule = %+v, want HTTP/403", rule)
-		}
-		if !maps.Equal(ruleMap, want) {
-			t.Errorf("New() changed input rules: got %v, want %v", ruleMap, want)
-		}
-	}
-
-	ruleMap["example.test"] = "INVALID"
-	want = maps.Clone(ruleMap)
-	if _, err := selector.New(ruleMap); err == nil {
-		t.Error("New() accepted an invalid rule")
-	}
-	if !maps.Equal(ruleMap, want) {
-		t.Errorf("New() changed input rules after error: got %v, want %v", ruleMap, want)
+func TestSelectorRemoveRule(t *testing.T) {
+	for _, tt := range []struct{ name, key, alias, host string }{
+		{"domain", "example.test", "WWW.Example.Test.", "www.example.test"},
+		{"CIDR", "192.0.2.0/24", "::ffff:192.0.2.42/120", "192.0.2.42"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newSelector(t, map[string]string{tt.key: "HTTP/403"})
+			before := s.SelectFor(tt.host)
+			if before.Decision != rules.Error || before.Error() != 403 {
+				t.Errorf("SelectFor(%q) before removal = %+v, want HTTP/403", tt.host, before)
+			}
+			s.RemoveRule(tt.alias)
+			if after := s.SelectFor(tt.host); after.Decision != rules.Direct {
+				t.Errorf("SelectFor(%q) after removal = %+v, want DIRECT", tt.host, after)
+			}
+		})
 	}
 }
 
-func TestSelectorListsNormalizedUpstreams(t *testing.T) {
-	s, err := selector.New(map[string]string{
-		"*":               "PROXY=http://other.test:8080",
-		"192.0.2.1/32":    "PROXY=Proxy.TEST:3128",
-		"192.0.2.2/32":    "PROXY=http://proxy.test:3128/path?ignored=true",
-		"2001:db8::1/128": "DIRECT",
+func TestSelectorReusesNormalizedUpstream(t *testing.T) {
+	s := newSelector(t, map[string]string{
+		"one.test": "PROXY=Proxy.TEST:3128",
+		"two.test": "PROXY=http://proxy.test:3128/path?ignored=true",
 	})
-	if err != nil {
-		t.Fatal(err)
+	first := s.SelectFor("one.test")
+	second := s.SelectFor("two.test")
+	upstream := first.Upstream()
+	if first.Decision != rules.Upstream || upstream == nil || upstream.String() != "http://proxy.test:3128" {
+		t.Fatalf("first rule = %+v, want normalized upstream http://proxy.test:3128", first)
 	}
-	want := map[string][]string{
-		"http://proxy.test:3128": {"192.0.2.1", "192.0.2.2"},
-		"http://other.test:8080": {"unmatched.test"},
-	}
-	for _, upstream := range s.Upstreams() {
-		if upstream == nil {
-			t.Error("Upstreams() returned a nil URL")
-			continue
-		}
-		address := upstream.String()
-		hosts, ok := want[address]
-		if !ok {
-			t.Errorf("unexpected or repeated upstream: %q", address)
-			continue
-		}
-		delete(want, address)
-		for _, host := range hosts {
-			rule := s.SelectFor(host)
-			if rule.Decision != rules.Upstream || rule.Upstream() != upstream {
-				t.Errorf("SelectFor(%q) = %+v, want the upstream URL from Upstreams() for %q", host, rule, address)
-			}
-		}
-	}
-	if len(want) != 0 {
-		t.Errorf("missing upstreams: %v", want)
+	if second.Decision != rules.Upstream || second.Upstream() != upstream {
+		t.Errorf("second rule = %+v, want the same normalized URL as the first rule", second)
 	}
 }

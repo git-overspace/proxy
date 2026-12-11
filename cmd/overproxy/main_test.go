@@ -69,9 +69,7 @@ func TestCLI(t *testing.T) {
 		{name: "unexpected argument", args: []string{"unexpected"}, diagnostic: "Usage:", code: 1},
 		{name: "missing configuration", args: []string{"-conf=missing.toml"}, diagnostic: "config file missing.toml not found", code: 1},
 		{name: "invalid TOML address", document: "address = '127.0.0.1:65536'\n", diagnostic: "wrong address", code: 1},
-		{name: "invalid default rule", args: []string{"-addr=127.0.0.1:0"}, document: "[rules]\n'*' = 'HTTP/200'\n", diagnostic: "default rule:", code: 1},
-		{name: "unsupported upstream scheme", document: "[rules]\n'example.test' = 'PROXY=socks4://proxy.test:1080'\n", diagnostic: "unsupported proxy scheme", code: 1},
-		{name: "invalid domain rule", document: "[rules]\n'*.example.test' = 'DIRECT'\n", diagnostic: "invalid domain name", code: 1},
+		{name: "invalid rule prevents startup", document: "[rules]\n'example.test' = 'PROXY=socks4://proxy.test:1080'\n", diagnostic: "selector rule[example.test]", code: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			args := tt.args

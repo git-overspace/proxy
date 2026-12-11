@@ -5,9 +5,9 @@ import (
 	"net/http"
 
 	"git.overspace/proxy"
+	"git.overspace/proxy/handlers/config"
 	"git.overspace/proxy/handlers/forward"
 	"git.overspace/proxy/handlers/tunnel"
-	"git.overspace/proxy/simple/config"
 	"git.overspace/proxy/simple/utils"
 	"git.overspace/utils/lifecycle"
 	"git.overspace/utils/log"
@@ -24,8 +24,8 @@ type handler struct {
 }
 
 // New создает простой обработчик HTTP-proxy запросов.
-func New(cf config.SimpleConfig, logger log.Logger) (proxy.Handler, error) {
-	cfg, err := handlerConfig(cf)
+func New(cf config.HandlerConfig, logger log.Logger) (proxy.Handler, error) {
+	cfg, err := normalizeHandlerConfig(cf)
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}

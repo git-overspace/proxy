@@ -25,10 +25,10 @@ import (
 	"time"
 
 	"git.overspace/proxy"
+	"git.overspace/proxy/handlers"
 	selectiveconfig "git.overspace/proxy/selective/config"
 	selectivehandler "git.overspace/proxy/selective/handler"
 	"git.overspace/proxy/selective/selector"
-	simpleconfig "git.overspace/proxy/simple/config"
 	simplehandler "git.overspace/proxy/simple/handler"
 	"git.overspace/utils/log"
 )
@@ -36,11 +36,15 @@ import (
 type upstreamFactory func(*url.URL, log.Logger) (proxy.Handler, error)
 
 func simpleUpstream(upstream *url.URL, logger log.Logger) (proxy.Handler, error) {
-	return simplehandler.New(simpleconfig.SimpleConfig{ProxyURL: upstream}, logger)
+	return simplehandler.New(handlers.Config{ProxyURL: upstream}, logger)
 }
 
 func selectiveUpstream(upstream *url.URL, logger log.Logger) (proxy.Handler, error) {
-	return selectivehandler.New(selector.New, selectiveconfig.SelectiveConfig{
+	s, err := selector.New()
+	if err != nil {
+		return nil, err
+	}
+	return selectivehandler.New(s, selectiveconfig.SelectiveConfig{
 		Rules: map[string]string{"*": "PROXY=" + upstream.String()},
 	}, logger)
 }

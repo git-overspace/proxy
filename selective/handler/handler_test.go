@@ -2,9 +2,9 @@ package handler
 
 import (
 	"bufio"
-	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,45 +15,109 @@ import (
 
 	"git.overspace/proxy/selective/config"
 	"git.overspace/proxy/selective/rules"
-	"git.overspace/proxy/selective/selector"
 )
 
-func TestHandlerRequestPolicy(t *testing.T) {
-	h, err := New(selector.New, config.SelectiveConfig{Rules: map[string]string{
-		"*":                "HTTP/451",
-		"example.test":     "DIRECT",
-		"api.example.test": "HTTP/429",
-		"localhost":        "HTTP/404",
-	}}, nil)
+type testSelector struct {
+	addRule   func(string, string) error
+	selectFor func(string) rules.Rule
+}
+
+func (s testSelector) AddRule(key, value string) error  { return s.addRule(key, value) }
+func (testSelector) RemoveRule(string)                  {}
+func (s testSelector) SelectFor(host string) rules.Rule { return s.selectFor(host) }
+
+func TestNewLoadsRules(t *testing.T) {
+	cfg := config.SelectiveConfig{Rules: map[string]string{
+		"*":            "HTTP/451",
+		"example.test": "DIRECT",
+	}}
+	loaded := make(map[string]string)
+	h, err := New(testSelector{addRule: func(key, value string) error {
+		loaded[key] = value
+		return nil
+	}}, cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { h.Close() })
-	// Проверяем выбор прямого маршрута без исходящих подключений.
-	h.(*handler).routes[nil] = route{
-		connectHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusAccepted)
-		}),
-		forwardHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusCreated)
-		}),
+	if !maps.Equal(loaded, cfg.Rules) {
+		t.Fatalf("loaded rules = %v, want %v", loaded, cfg.Rules)
 	}
+}
+
+func TestNewRejectsInvalidRule(t *testing.T) {
+	const key = "example.test"
+	settings := config.SelectiveConfig{Rules: map[string]string{key: "INVALID"}}
+	h, err := New(testSelector{addRule: func(string, string) error {
+		return errors.New("invalid rule")
+	}}, settings, nil)
+	if h != nil || err == nil || !strings.Contains(err.Error(), key) {
+		t.Fatalf("New() = %v, %v; want an error identifying rule %q", h, err, key)
+	}
+}
+
+func TestHandlerRequestPolicy(t *testing.T) {
+	upstream := &url.URL{Scheme: "http", Host: "proxy.test:3128"}
+	selected := map[string]rules.Rule{
+		"direct.test":  {Decision: rules.Direct},
+		"via.test":     {Decision: rules.Upstream, Payload: upstream},
+		"broken.test":  {Decision: rules.Error},
+		"blocked.test": {Decision: rules.Error, Payload: http.StatusTooManyRequests},
+	}
+	var lookedUp []string
+	proxyHandler, err := New(testSelector{selectFor: func(host string) rules.Rule {
+		lookedUp = append(lookedUp, host)
+		if rule, ok := selected[host]; ok {
+			return rule
+		}
+		return rules.Rule{Decision: rules.Error, Payload: http.StatusUnavailableForLegalReasons}
+	}}, config.SelectiveConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h := proxyHandler.(*handler)
+	t.Cleanup(func() { h.Close() })
+	counts := make(map[*url.URL]int)
+	h.createHandlerGroup = func(got *url.URL) handlerGroup {
+		counts[got]++
+		handlerWithStatus := func(status int) lifecycleHandler {
+			return lifecycleHandler{
+				serve: func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+				},
+			}
+		}
+		switch got {
+		case nil:
+			return handlerGroup{forwardHandler: handlerWithStatus(http.StatusCreated), connectHandler: handlerWithStatus(http.StatusAccepted)}
+		case upstream:
+			return handlerGroup{forwardHandler: handlerWithStatus(http.StatusNoContent), connectHandler: handlerWithStatus(http.StatusOK)}
+		default:
+			t.Errorf("unexpected upstream: %v", got)
+			fallback := handlerWithStatus(http.StatusInternalServerError)
+			return handlerGroup{forwardHandler: fallback, connectHandler: fallback}
+		}
+	}
+
 	for _, tt := range []struct {
-		name, method, target string
-		proto, status        int
+		name, method, target, hostname string
+		proto, status                  int
 	}{
-		{"direct HTTP", "GET", "http://example.test/", 1, 201},
-		{"direct CONNECT", "CONNECT", "example.test:443", 1, 202},
-		{"domain override", "GET", "http://foo.api.example.test/", 1, 429},
-		{"default HTTP action", "GET", "http://elsewhere.test/", 1, 451},
-		{"default CONNECT action", "CONNECT", "elsewhere.test:443", 1, 451},
-		{"origin form", "GET", "/resource", 1, 403},
-		{"localhost blocked before domain rule", "GET", "http://LOCALHOST.:80/", 1, 403},
-		{"loopback CONNECT blocked before default rule", "CONNECT", "127.0.0.1:443", 1, 403},
-		{"unsupported protocol", "GET", "http://example.test/", 2, 400},
+		{"direct HTTP", "GET", "http://DIRECT.TEST.:80/", "direct.test", 1, 201},
+		{"direct CONNECT", "CONNECT", "direct.test:443", "direct.test", 1, 202},
+		{"upstream HTTP", "GET", "http://via.test/", "via.test", 1, 204},
+		{"upstream CONNECT", "CONNECT", "via.test:443", "via.test", 1, 200},
+		{"HTTP rejection", "GET", "http://blocked.test/", "blocked.test", 1, 429},
+		{"invalid error payload", "GET", "http://broken.test/", "broken.test", 1, 500},
+		{"default action for CONNECT", "CONNECT", "elsewhere.test:443", "elsewhere.test", 1, 451},
+		{"origin form", "GET", "/resource", "", 1, 403},
+		{"localhost", "GET", "http://LOCALHOST.:80/", "", 1, 403},
+		{"loopback CONNECT", "CONNECT", "127.0.0.1:443", "", 1, 403},
+		{"unsupported protocol before host filter", "GET", "http://localhost/", "", 2, 400},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			lookedUp = nil
 			req := httptest.NewRequest(tt.method, tt.target, nil)
 			req.ProtoMajor = tt.proto
 			w := httptest.NewRecorder()
@@ -61,207 +125,51 @@ func TestHandlerRequestPolicy(t *testing.T) {
 			if w.Code != tt.status {
 				t.Errorf("status = %d, want %d", w.Code, tt.status)
 			}
-		})
-	}
-}
-
-func TestHandlerDefaultsToDirect(t *testing.T) {
-	for name, rules := range map[string]map[string]string{
-		"without rules":    nil,
-		"empty rules":      {},
-		"without wildcard": {"192.0.2.0/24": "HTTP/403"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h, err := New(selector.New, config.SelectiveConfig{Rules: rules}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { h.Close() })
-			h.(*handler).routes[nil] = route{forwardHandler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusNoContent)
-			})}
-			w := httptest.NewRecorder()
-			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://unmatched.test/", nil))
-			if w.Code != http.StatusNoContent {
-				t.Errorf("status = %d, want %d from the direct route", w.Code, http.StatusNoContent)
+			if tt.hostname == "" {
+				if len(lookedUp) != 0 {
+					t.Errorf("selector called for a rejected request: %v", lookedUp)
+				}
+			} else if len(lookedUp) != 1 || lookedUp[0] != tt.hostname {
+				t.Errorf("selector called with %v, want [%q]", lookedUp, tt.hostname)
 			}
 		})
 	}
-}
-
-func TestNewRejectsInvalidConfiguration(t *testing.T) {
-	factoryErr := errors.New("cannot create selector")
-	for _, tt := range []struct {
-		name, diagnostic string
-		config           config.SelectiveConfig
-		factory          selector.SelectorFactory
-	}{
-		{"default rule", "default rule:", config.SelectiveConfig{Rules: map[string]string{"*": "INVALID"}}, nil},
-		{"empty default rule", "default rule:", config.SelectiveConfig{Rules: map[string]string{"*": ""}}, nil},
-		{"unsupported default upstream", "unsupported proxy scheme", config.SelectiveConfig{Rules: map[string]string{"*": "PROXY=socks4://proxy.test:1080"}}, nil},
-		{"domain rule", "selector:", config.SelectiveConfig{Rules: map[string]string{"*.example.test": "DIRECT"}}, nil},
-		{"custom selector", factoryErr.Error(), config.SelectiveConfig{}, func(map[string]string) (selector.Selector, error) {
-			return nil, factoryErr
-		}},
-		{"unsupported custom upstream", "selector upstream: unsupported proxy scheme", config.SelectiveConfig{}, func(map[string]string) (selector.Selector, error) {
-			return fixedUpstreamSelector{&url.URL{Scheme: "socks4", Host: "proxy.test:1080"}}, nil
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			factory := tt.factory
-			if factory == nil {
-				factory = selector.New
-			}
-			h, err := New(factory, tt.config, nil)
-			if h != nil || err == nil || !strings.Contains(err.Error(), tt.diagnostic) {
-				t.Fatalf("New() = %v, %v; want error containing %q", h, err, tt.diagnostic)
-			}
-		})
+	if len(counts) != 2 || counts[nil] != 1 || counts[upstream] != 1 {
+		t.Errorf("group creations = %v, want one direct and one upstream group", counts)
 	}
 }
 
-type fixedUpstreamSelector struct{ url *url.URL }
-
-func (s fixedUpstreamSelector) SelectFor(string) rules.Rule {
-	return rules.Rule{Decision: rules.Upstream, Payload: s.url}
+type hijackRecorder struct {
+	*httptest.ResponseRecorder
+	conn net.Conn
 }
 
-func (s fixedUpstreamSelector) Upstreams() []*url.URL { return []*url.URL{s.url} }
+func (w hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return w.conn, bufio.NewReadWriter(bufio.NewReader(w.conn), bufio.NewWriter(w.conn)), nil
+}
 
-func TestHandlerPreservesCustomUpstreamKey(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusAccepted)
-	}))
-	defer upstream.Close()
-	key := &url.URL{Host: upstream.Listener.Addr().String()}
-	h, err := New(func(map[string]string) (selector.Selector, error) {
-		return fixedUpstreamSelector{key}, nil
-	}, config.SelectiveConfig{}, nil)
+func TestHandlerResetsConnectionWithoutHTTPResponse(t *testing.T) {
+	h, err := New(testSelector{selectFor: func(string) rules.Rule {
+		return rules.Rule{Decision: rules.Reset}
+	}}, config.SelectiveConfig{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.Close()
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://example.test/", nil))
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("custom upstream returned %d, want %d", w.Code, http.StatusAccepted)
-	}
-	if key.Scheme != "" {
-		t.Fatal("proxy changed selector's URL")
-	}
-}
+	t.Cleanup(func() { h.Close() })
 
-func TestHandlerUpstreams(t *testing.T) {
-	const target = "192.0.2.10:443"
-	const payload = "tunneled data"
-	forward := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !r.URL.IsAbs() || r.URL.Host != "fallback.test" || r.URL.RequestURI() != "/data?q=1" {
-			t.Errorf("forwarded target = %s", r.URL)
-		}
-		io.WriteString(w, "default upstream")
-	}))
-	defer forward.Close()
-
-	tunnel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.Host != target {
-			t.Errorf("tunneled request = %s %s, want CONNECT %s", r.Method, r.Host, target)
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		conn, rw, err := http.NewResponseController(w).Hijack()
-		if err != nil {
-			t.Error(err)
-			return
-		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
-			t.Error(err)
-			return
-		}
-		if _, err := io.CopyN(conn, rw.Reader, int64(len(payload))); err != nil {
-			t.Error(err)
-		}
-	}))
-	defer tunnel.Close()
-
-	h, err := New(selector.New, config.SelectiveConfig{
-		Rules: map[string]string{
-			"*":             "PROXY=" + forward.URL,
-			"192.0.2.10/32": "PROXY=" + tunnel.URL,
-			"192.0.2.20/32": "RESET",
-		},
-	}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer h.Close()
-	// Не обращаемся к DNS, если действие по умолчанию ошибочно стало DIRECT.
-	c := h.(*handler)
-	direct := c.routes[nil]
-	direct.forwardHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	})
-	c.routes[nil] = direct
-	server := httptest.NewServer(h)
+	client, server := net.Pipe()
+	defer client.Close()
 	defer server.Close()
-
-	proxyURL, err := url.Parse(server.URL)
-	if err != nil {
+	if err := client.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	transport := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-	t.Run("default HTTP upstream", func(t *testing.T) {
-		response, err := client.Get("http://fallback.test/data?q=1")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		body, err := io.ReadAll(response.Body)
-		if err != nil || response.StatusCode != http.StatusOK || string(body) != "default upstream" {
-			t.Fatalf("HTTP response = %s %q, read error %v", response.Status, body, err)
-		}
-	})
-
-	t.Run("explicit CONNECT upstream", func(t *testing.T) {
-		conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), 5*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		conn.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := io.WriteString(conn, "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n\r\n"); err != nil {
-			t.Fatal(err)
-		}
-		reader := bufio.NewReader(conn)
-		response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if response.StatusCode != http.StatusOK {
-			t.Fatalf("CONNECT response = %s", response.Status)
-		}
-		if _, err := io.WriteString(conn, payload); err != nil {
-			t.Fatal(err)
-		}
-		got := make([]byte, len(payload))
-		if _, err := io.ReadFull(reader, got); err != nil || string(got) != payload {
-			t.Fatalf("tunnel read = %q, %v; want %q", got, err, payload)
-		}
-	})
-
-	if response, err := client.Get("http://192.0.2.20/"); err == nil {
-		response.Body.Close()
-		t.Fatalf("RESET returned HTTP %d", response.StatusCode)
-	} else if err, ok := err.(net.Error); ok && err.Timeout() {
-		t.Fatalf("RESET did not close the connection: %v", err)
+	w := hijackRecorder{ResponseRecorder: httptest.NewRecorder(), conn: server}
+	w.Code = 0
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://reset.test/", nil))
+	if w.Code != 0 {
+		t.Errorf("RESET wrote HTTP status %d", w.Code)
 	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if err := h.Shutdown(ctx); err != nil {
-		t.Fatal(err)
+	if _, err := client.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Errorf("read after RESET = %v, want EOF", err)
 	}
 }

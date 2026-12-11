@@ -1,31 +1,31 @@
 package selective
 
 import (
-	"errors"
-	"io"
-	"log"
 	"maps"
 	"testing"
-
-	"git.overspace/proxy/selective/selector"
-	logger "git.overspace/utils/log"
 )
 
-func TestNewUsesCustomSelector(t *testing.T) {
-	wantRules := map[string]string{"example.test": "HTTP/451"}
-	wantErr := errors.New("custom selector failed")
-	var calls int
-	factory := func(rules map[string]string) (selector.Selector, error) {
-		calls++
-		if !maps.Equal(rules, wantRules) {
-			t.Errorf("selector rules = %v, want %v", rules, wantRules)
-		}
-		return nil, wantErr
-	}
-	cfg := Config{Rules: wantRules}
-	logger := logger.New(log.New(io.Discard, "", 0), log.New(io.Discard, "", 0))
-	srv, err := New(cfg, logger, WithSelector(factory))
-	if srv != nil || !errors.Is(err, wantErr) || calls != 1 {
-		t.Fatalf("New() = %v, %v; custom factory called %d times", srv, err, calls)
+func TestNewPreservesConfiguredRules(t *testing.T) {
+	for _, tt := range []struct {
+		name, value string
+		valid       bool
+	}{
+		{name: "valid rule", value: "HTTP/451", valid: true},
+		{name: "invalid rule", value: "INVALID"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{Rules: map[string]string{"example.test": tt.value}}
+			want := maps.Clone(cfg.Rules)
+			srv, err := New(cfg, nil)
+			if srv != nil {
+				t.Cleanup(func() { srv.Close() })
+			}
+			if (srv != nil) != tt.valid || (err == nil) != tt.valid {
+				t.Errorf("New() = %v, %v; valid configuration = %t", srv, err, tt.valid)
+			}
+			if !maps.Equal(cfg.Rules, want) {
+				t.Errorf("New() changed Rules: got %v, want %v", cfg.Rules, want)
+			}
+		})
 	}
 }

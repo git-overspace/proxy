@@ -18,6 +18,10 @@ func TestRulePayload(t *testing.T) {
 	}{
 		{name: "reset", rule: rules.Rule{}},
 		{name: "direct", rule: rules.Rule{Decision: rules.Direct}},
+		{name: "direct with HTTP status", rule: rules.Rule{Decision: rules.Direct, Payload: http.StatusForbidden}},
+		{name: "direct with upstream URL", rule: rules.Rule{Decision: rules.Direct, Payload: upstream}},
+		{name: "error with upstream URL", rule: rules.Rule{Decision: rules.Error, Payload: upstream}},
+		{name: "upstream with HTTP status", rule: rules.Rule{Decision: rules.Upstream, Payload: http.StatusForbidden}},
 		{
 			name:   "HTTP error",
 			rule:   rules.Rule{Decision: rules.Error, Payload: http.StatusForbidden},

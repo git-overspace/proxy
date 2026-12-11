@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"testing"
 
-	"git.overspace/proxy/simple/config"
+	"git.overspace/proxy/handlers/config"
 )
 
 type recordingHandler struct {
@@ -71,7 +71,7 @@ func TestHandlerForwardsThroughUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(config.SimpleConfig{ProxyURL: upstreamURL}, nil)
+	h, err := New(config.HandlerConfig{ProxyURL: upstreamURL}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

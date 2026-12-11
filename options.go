@@ -5,16 +5,17 @@ import (
 	"time"
 )
 
-type opts struct {
+// Options хранит настройки HTTP-сервера, применяемые при создании [Proxy].
+type Options struct {
 	httpServer *http.Server
 }
 
 // Option определяет опцию функции конструктора [New].
-type Option func(*opts)
+type Option func(*Options)
 
 // applyOptions загружает и возвращает опции
-func applyOptions(options ...Option) opts {
-	var o opts
+func applyOptions(options ...Option) Options {
+	var o Options
 	for _, option := range options {
 		option(&o)
 	}
@@ -23,7 +24,7 @@ func applyOptions(options ...Option) opts {
 
 // WithServer базовый http.Server.
 func WithServer(httpServer *http.Server) Option {
-	return func(o *opts) {
+	return func(o *Options) {
 		o.httpServer = httpServer
 	}
 }

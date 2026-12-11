@@ -26,7 +26,7 @@ func (c *component) Close() error {
 	return errors.Join(errs...)
 }
 
-// Shutdown освобождает свободные исходящие соединения.
+// Shutdown освобождает свободные исходящие соединения и ожидает их завершения до отмены контекста.
 func (c *component) Shutdown(ctx context.Context) error {
 	c.upgradeMu.Lock()
 	done := c.stopUpgrades()

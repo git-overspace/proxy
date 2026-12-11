@@ -41,7 +41,8 @@ func New(proxyFactory HandlerFactory, logger log.Logger, options ...Option) (Pro
 }
 
 // AsyncServe запускает приём запросов в отдельных гороутинах на заданных слушателях.
-// Возвращённый канал передаёт ошибки и закрывается после завершения метода.
+// Возвращённый канал передаёт ошибки. Канал закрывается после завершения обслуживания 
+// на всех переданных слушателях.
 func (s *server) AsyncServe(listener net.Listener, listeners ...net.Listener) <-chan error {
 	var serving sync.WaitGroup
 	errCh := make(chan error, 1+len(listeners))

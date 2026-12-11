@@ -2,7 +2,7 @@
 
 Пакет `git.overspace/proxy/simple/handler` обрабатывает обычные HTTP-запросы
 и CONNECT по одному маршруту. Для подключения к собственному `http.Server`
-вызовите `New(cfg, logger)`, передав [config.SimpleConfig](../config/README.md)
+вызовите `New(cfg, logger)`, передав [config.HandlerConfig](../../handlers/config/README.md)
 по значению. Конструктор проверяет настройки до создания обработчика.
 
 ## Маршрутизация

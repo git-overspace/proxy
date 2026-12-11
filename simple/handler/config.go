@@ -4,19 +4,19 @@ import (
 	"net/url"
 	"time"
 
-	c "git.overspace/proxy/simple/config"
+	"git.overspace/proxy/handlers/config"
 	"git.overspace/proxy/simple/utils"
 )
 
-type config_ struct {
+type handlerConfig struct {
 	dialTimeout      time.Duration
 	idleConnTimeout  time.Duration
 	keepAliveTimeout time.Duration
 	proxyURL         *url.URL
 }
 
-func handlerConfig(c c.SimpleConfig) (config_, error) {
-	cfg := config_{
+func normalizeHandlerConfig(c config.HandlerConfig) (handlerConfig, error) {
+	cfg := handlerConfig{
 		dialTimeout:      max(c.DialTimeout, 2*time.Second),
 		idleConnTimeout:  max(c.IdleConnTimeout, 70*time.Second),
 		keepAliveTimeout: max(c.KeepAliveTimeout, 15*time.Second),

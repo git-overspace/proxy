@@ -8,47 +8,33 @@ import (
 	"git.overspace/utils/lifecycle"
 )
 
-func (h *handler) handlers() handlerGroup {
-	var handlers handlerGroup
-	for _, route := range h.routes {
-		if closable, ok := route.connectHandler.(lifecycle.Closable); ok {
-			handlers = append(handlers, closable)
+func (h *handler) getClosable() []lifecycle.Closable {
+	result := []lifecycle.Closable{}
+	h.handlerGroups.Range(func(key, value any) bool {
+		if hg, ok := value.(handlerGroup); ok {
+			result = append(result, hg.connectHandler)
+			result = append(result, hg.forwardHandler)
 		}
-		if closable, ok := route.forwardHandler.(lifecycle.Closable); ok {
-			handlers = append(handlers, closable)
-		}
-	}
-	return handlers
+		return true
+	})
+	return result
 }
 
-// Close немедленно закрывает обработку HTTP-proxy запросов.
+// Close implements [proxy.Handler].
 func (h *handler) Close() error {
-	return h.lifeCycle.Close(h.handlers())
+	var err error
+	for _, item := range h.getClosable() {
+		err = errors.Join(err, item.Close())
+	}
+	return err
 }
 
-// Shutdown инициирует завершение и ожидает закрытия обработчика HTTP-proxy запросов.
+// Shutdown implements [proxy.Handler].
 func (h *handler) Shutdown(ctx context.Context) error {
-	err := h.lifeCycle.Shutdown(ctx, h.handlers())
-	if !lifecycle.IsShutdownTimeout(err) {
-		return err
-	}
-	return nil
-}
-
-// Close принудительно останавливает все обработчики маршрутов.
-func (h handlerGroup) Close() error {
-	errs := make([]error, 0, len(h))
-	for _, handler := range h {
-		errs = append(errs, handler.Close())
-	}
-	return errors.Join(errs...)
-}
-
-// Shutdown начинает остановку всех обработчиков, не дожидаясь завершения предыдущих.
-func (h handlerGroup) Shutdown(ctx context.Context) error {
-	errs := make([]error, len(h))
+	closable := h.getClosable()
+	errs := make([]error, len(closable))
 	var pending sync.WaitGroup
-	for i, handler := range h {
+	for i, handler := range closable {
 		pending.Go(func() { errs[i] = handler.Shutdown(ctx) })
 	}
 	pending.Wait()

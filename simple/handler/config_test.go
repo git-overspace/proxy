@@ -5,24 +5,24 @@ import (
 	"testing"
 	"time"
 
-	"git.overspace/proxy/simple/config"
+	"git.overspace/proxy/handlers"
 )
 
 func TestConfigDefaults(t *testing.T) {
 	for _, timeout := range []time.Duration{0, -time.Second, time.Millisecond} {
 		t.Run(timeout.String(), func(t *testing.T) {
-			input := config.SimpleConfig{
-				TimeoutConfig: config.TimeoutConfig{
+			input := handlers.Config{
+				TimeoutConfig: handlers.TimeoutConfig{
 					DialTimeout:      timeout,
 					IdleConnTimeout:  timeout,
 					KeepAliveTimeout: timeout,
 				},
 			}
-			got, err := handlerConfig(input)
+			got, err := normalizeHandlerConfig(input)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := config_{
+			want := handlerConfig{
 				dialTimeout:      2 * time.Second,
 				idleConnTimeout:  70 * time.Second,
 				keepAliveTimeout: 15 * time.Second,
@@ -43,15 +43,15 @@ func TestConfigCustomValues(t *testing.T) {
 		Fragment: "ignored",
 	}
 	before := *upstream
-	input := config.SimpleConfig{
-		TimeoutConfig: config.TimeoutConfig{
+	input := handlers.Config{
+		TimeoutConfig: handlers.TimeoutConfig{
 			DialTimeout:      3 * time.Second,
 			IdleConnTimeout:  90 * time.Second,
 			KeepAliveTimeout: 30 * time.Second,
 		},
 		ProxyURL: upstream,
 	}
-	got, err := handlerConfig(input)
+	got, err := normalizeHandlerConfig(input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestNewRejectsInvalidConfig(t *testing.T) {
 		{Scheme: "http", Host: "proxy.test:65536"},
 	} {
 		t.Run(upstream.String(), func(t *testing.T) {
-			got, err := New(config.SimpleConfig{ProxyURL: upstream}, nil)
+			got, err := New(handlers.Config{ProxyURL: upstream}, nil)
 			if err == nil || got != nil {
 				t.Fatalf("New() = %v, %v; want configuration error", got, err)
 			}

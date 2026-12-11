@@ -15,8 +15,9 @@ type TimeoutConfig struct {
 	KeepAliveTimeout time.Duration
 }
 
-// SimpleConfig задаёт конфигурацию простого прокси-сервера.
-type SimpleConfig struct {
+// HandlerConfig задаёт конфигурацию простого обработчика HTTP-proxy запросов.
+type HandlerConfig struct {
+	// TimeoutConfig задаёт таймауты исходящих соединений.
 	TimeoutConfig
 	// ProxyURL задает адрес вышестоящего internet прокси сервера используемого если задан, по умалчиванию.
 	ProxyURL *url.URL
