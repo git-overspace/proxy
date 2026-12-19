@@ -7,8 +7,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
+
+	"git.overspace/lifecycle"
 )
 
 func TestAsyncServeHandlesHTTPOnAllListeners(t *testing.T) {
@@ -17,7 +20,7 @@ func TestAsyncServeHandlesHTTPOnAllListeners(t *testing.T) {
 	started := make(chan string, 2)
 	notified := make(chan string, 2)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
+		w.WriteHeader(http.StatusAccepted)
 	})
 	server, err := New(handler, log.New(io.Discard, "", 0),
 		WithOnListening(func(addr net.Addr) { started <- addr.String() }),
@@ -37,8 +40,8 @@ func TestAsyncServeHandlesHTTPOnAllListeners(t *testing.T) {
 			t.Fatal(err)
 		}
 		response.Body.Close()
-		if response.StatusCode != http.StatusNoContent {
-			t.Errorf("status at %s = %d, want %d", listener.Addr(), response.StatusCode, http.StatusNoContent)
+		if response.StatusCode != http.StatusAccepted {
+			t.Errorf("status at %s = %d, want %d", listener.Addr(), response.StatusCode, http.StatusAccepted)
 		}
 	}
 
@@ -132,7 +135,10 @@ func TestShutdownClosesActiveConnectionWhenContextEnds(t *testing.T) {
 func TestAsyncServeReportsFailureAndStopsOtherListeners(t *testing.T) {
 	failed := newTestListener(t)
 	other := newTestListener(t)
-	server, err := New(http.NewServeMux(), log.New(io.Discard, "", 0))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	server, err := New(handler, log.New(io.Discard, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,6 +169,216 @@ func TestAsyncServeReportsFailureAndStopsOtherListeners(t *testing.T) {
 	if err == nil {
 		conn.Close()
 		t.Error("other listener still accepts connections after AsyncServe returned")
+	}
+}
+
+type testClosableHandler struct {
+	http.Handler
+	shutdown func(context.Context) error
+	abort    func() error
+}
+
+func (h *testClosableHandler) Shutdown(ctx context.Context) error { return h.shutdown(ctx) }
+
+func (h *testClosableHandler) Abort() error { return h.abort() }
+
+func TestServerStopsClosableHandler(t *testing.T) {
+	shutdownErr := errors.New("handler shutdown failed")
+	abortErr := errors.New("handler abort failed")
+	tests := []struct {
+		name string
+		stop func(*testing.T, Server) error
+		want []error
+	}{
+		{
+			name: "shutdown",
+			stop: func(t *testing.T, s Server) error { return s.Shutdown(t.Context()) },
+			want: []error{shutdownErr},
+		},
+		{
+			name: "abort",
+			stop: func(_ *testing.T, s Server) error { return s.Abort() },
+			want: []error{abortErr},
+		},
+		{
+			name: "canceled shutdown",
+			stop: func(t *testing.T, s Server) error {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return s.Shutdown(ctx)
+			},
+			want: []error{context.Canceled, shutdownErr, abortErr},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handler := &testClosableHandler{
+				shutdown: func(context.Context) error { return shutdownErr },
+				abort:    func() error { return abortErr },
+			}
+			server, err := New(handler, log.New(io.Discard, "", 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := test.stop(t, server)
+			for _, candidate := range []error{context.Canceled, shutdownErr, abortErr} {
+				want := slices.Contains(test.want, candidate)
+				if errors.Is(got, candidate) != want {
+					t.Errorf("stop error = %v, want presence of %v: %t", got, candidate, want)
+				}
+			}
+		})
+	}
+}
+
+func TestShutdownWaiterCancellationKeepsListenerOpen(t *testing.T) {
+	t.Run("primary context is active", func(t *testing.T) {
+		checkShutdownWaiterCancellation(t, false)
+	})
+	t.Run("primary is aborting", func(t *testing.T) {
+		checkShutdownWaiterCancellation(t, true)
+	})
+}
+
+func checkShutdownWaiterCancellation(t *testing.T, cancelPrimary bool) {
+	t.Helper()
+	listener := newTestListener(t)
+	guard, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancel(guard)
+	defer cancel()
+	started := make(chan struct{})
+	abortStarted := make(chan struct{})
+	release := make(chan struct{})
+	handler := &testClosableHandler{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}),
+		shutdown: func(context.Context) error {
+			close(started)
+			select {
+			case <-release:
+				return nil
+			case <-guard.Done():
+				return guard.Err()
+			}
+		},
+		abort: func() error {
+			close(abortStarted)
+			select {
+			case <-release:
+				return nil
+			case <-guard.Done():
+				return guard.Err()
+			}
+		},
+	}
+	server, err := New(handler, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Abort() })
+	serve := server.AsyncServe(listener)
+	client := &http.Client{Timeout: time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	resp, err := client.Get("http://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.Shutdown(ctx) }()
+	select {
+	case <-started:
+	case <-guard.Done():
+		t.Fatal("handler shutdown did not start")
+	}
+	if cancelPrimary {
+		cancel()
+		select {
+		case <-abortStarted:
+		case <-guard.Done():
+			t.Fatal("handler abort did not start")
+		}
+	}
+
+	waiter, cancelWaiter := context.WithCancel(t.Context())
+	cancelWaiter()
+	err = server.Shutdown(waiter)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrShutdownInProgress) != !cancelPrimary {
+		t.Errorf("waiter error = %v, want context.Canceled and presence of ErrShutdownInProgress: %t", err, !cancelPrimary)
+	}
+	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Errorf("listener closed before the first shutdown finished: %v", err)
+	} else {
+		conn.Close()
+	}
+
+	close(release)
+	select {
+	case err := <-stopped:
+		if !errors.Is(err, ctx.Err()) {
+			t.Errorf("first Shutdown() = %v, want %v", err, ctx.Err())
+		}
+	case <-guard.Done():
+		t.Fatal("first shutdown did not finish")
+	}
+	if err, ok := readServeResult(t, serve); ok {
+		t.Errorf("AsyncServe() sent %v during shutdown, want closed channel", err)
+	}
+}
+
+func TestServerClosesListenerBeforeServeStarts(t *testing.T) {
+	tests := []struct {
+		name string
+		stop func(Server, context.Context) error
+	}{
+		{name: "shutdown", stop: Server.Shutdown},
+		{name: "abort", stop: func(s Server, _ context.Context) error { return s.Abort() }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			listener := newTestListener(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			started := make(chan struct{})
+			release := make(chan struct{})
+			server, err := New(http.NotFoundHandler(), log.New(io.Discard, "", 0),
+				WithOnListening(func(net.Addr) {
+					close(started)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+				}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = server.Abort() })
+			serve := server.AsyncServe(listener)
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("startup callback did not run")
+			}
+
+			if err := test.stop(server, ctx); err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+			conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+			if err == nil {
+				conn.Close()
+				t.Error("stop left the listener open before Serve started")
+			}
+
+			close(release)
+			if err, ok := readServeResult(t, serve); ok {
+				t.Errorf("AsyncServe() sent %v during shutdown, want closed channel", err)
+			}
+		})
 	}
 }
 

@@ -24,6 +24,7 @@ type Server interface {
 }
 
 type component struct {
+	lifeCycle   lifecycle.Closer
 	httpServer  http.Server
 	listeners   sync.Map
 	onListening []func(addr net.Addr)
