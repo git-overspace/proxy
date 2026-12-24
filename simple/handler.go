@@ -2,6 +2,7 @@ package simple
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -23,8 +24,12 @@ type handler struct {
 }
 
 // New создает простой обработчик HTTP-proxy запросов.
-func New(cf Config, logger log.Logger) (proxy.Handler, error) {
-	cfg, err := cf.newConfig()
+func New(cf any, logger log.Logger) (proxy.Handler, error) {
+	var cfg newConfig
+	err := errors.New("hasn't ProxyConfig")
+	if c, ok := cf.(hasConfig); ok {
+		cfg, err = c.ProxyConfig().newConfig()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}

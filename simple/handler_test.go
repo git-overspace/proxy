@@ -75,7 +75,7 @@ func TestHandlerForwardsThroughUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(Config{ProxyURL: upstreamURL}, log.Default())
+	h, err := New(&Config{ProxyURL: upstreamURL}, log.Default())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestHandlerTunnelsThroughUpstream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := New(Config{ProxyURL: upstreamURL, DialTimeout: 2 * time.Second}, log.Default())
+	h, err := New(&Config{ProxyURL: upstreamURL, DialTimeout: 2 * time.Second}, log.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

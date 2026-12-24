@@ -48,3 +48,12 @@ func (c *newConfig) validate() error {
 	}
 	return err
 }
+
+type hasConfig interface {
+	ProxyConfig() *Config
+}
+
+// ProxyConfig возвращает конфигурацию обработчика для [New].
+func (c *Config) ProxyConfig() *Config {
+	return c
+}
