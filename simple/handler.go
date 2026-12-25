@@ -26,8 +26,8 @@ type handler struct {
 // New создает простой обработчик HTTP-proxy запросов.
 func New(cf any, logger log.Logger) (proxy.Handler, error) {
 	var cfg newConfig
-	err := errors.New("hasn't ProxyConfig")
-	if c, ok := cf.(hasConfig); ok {
+	err := errors.New("hasn't proxy config")
+	if c, ok := cf.(proxyConfig); ok {
 		cfg, err = c.ProxyConfig().newConfig()
 	}
 	if err != nil {

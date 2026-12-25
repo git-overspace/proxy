@@ -13,16 +13,31 @@ const (
 	minKeepAliveTimeout = 15 * time.Second
 )
 
+// TimeoutConfig задаёт таймауты обработчики HTTP-proxy запросов.
+type TimeoutConfig struct {
+	// DialTimeout задаёт время ожидания установления прокси соединения.
+	DialTimeout time.Duration `mapstructure:",omitempty" comment:"Maximum time to establish an outbound connection."`
+	// IdleConnTimeout задаёт время простоя прокси соединения после которого оно будет закрыто.
+	IdleConnTimeout time.Duration `mapstructure:",omitempty" comment:"Maximum idle time before a CONNECT tunnel is closed."`
+	// KeepAliveTimeout задает интервал между проверочными запросами (keep-alive probes) для активного сетевого соединения.
+	KeepAliveTimeout time.Duration `mapstructure:",omitempty" comment:"Interval between TCP keep-alive probes when forwarding HTTP requests."`
+}
+
 // Config конфигурация простого обработчика HTTP-proxy запросов.
 type Config struct {
-	// DialTimeout задаёт время ожидания установления прокси соединения.
-	DialTimeout time.Duration
-	// IdleConnTimeout задаёт время простоя прокси соединения после которого оно будет закрыто.
-	IdleConnTimeout time.Duration
-	// KeepAliveTimeout задает интервал между проверочными запросами (keep-alive probes) для активного сетевого соединения.
-	KeepAliveTimeout time.Duration
+	// TimeoutConfig задаёт таймауты обработчики HTTP-proxy запросов.
+	TimeoutConfig
 	// ProxyURL задает адрес вышестоящего прокси сервера, который будет использован, если задан.
-	ProxyURL *url.URL
+	ProxyURL *url.URL `mapstructure:",omitempty" comment:"Optional upstream proxy URL. If omitted, connections are made directly."`
+}
+
+type proxyConfig interface {
+	ProxyConfig() *Config
+}
+
+// ProxyConfig возвращает конфигурацию простого обработчика HTTP-proxy запросов..
+func (c *Config) ProxyConfig() *Config {
+	return c
 }
 
 type newConfig struct {
@@ -47,13 +62,4 @@ func (c *newConfig) validate() error {
 		c.proxyURL, err = utils.ValidateProxyURL(c.proxyURL.String())
 	}
 	return err
-}
-
-type hasConfig interface {
-	ProxyConfig() *Config
-}
-
-// ProxyConfig возвращает конфигурацию обработчика для [New].
-func (c *Config) ProxyConfig() *Config {
-	return c
 }
