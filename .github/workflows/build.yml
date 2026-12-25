@@ -1,0 +1,158 @@
+name: Build and release OverProxy
+
+on:
+  push:
+    branches: [develop]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GOWORK: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && 'off' || 'auto' }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: proxy
+      - uses: actions/checkout@v7
+        if: env.GOWORK != 'off'
+        with:
+          repository: git-overspace/shared
+          ref: develop
+          path: shared
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/proxy/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: proxy/go.mod
+          cache: true
+          cache-dependency-path: |
+            proxy/go.sum
+            shared/go.sum
+      - name: Set up the Go workspace
+        if: env.GOWORK != 'off'
+        run: go work init ./proxy ./shared
+      - name: Use the released shared dependency
+        if: env.GOWORK == 'off'
+        working-directory: proxy
+        run: |
+          shared_version=$(go mod edit -json | jq -er '.Require[] | select(.Path == "git.overspace") | .Version')
+          go mod edit "-replace=git.overspace@$shared_version=github.com/git-overspace/shared@$shared_version"
+          go mod download git.overspace
+      - name: Test library and OverProxy
+        run: go -C proxy test -race -count=1 ./...
+      - name: Vet library and OverProxy
+        run: go -C proxy vet ./...
+
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, windows, darwin]
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: proxy
+      - uses: actions/checkout@v7
+        if: env.GOWORK != 'off'
+        with:
+          repository: git-overspace/shared
+          ref: develop
+          path: shared
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/proxy/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: proxy/go.mod
+          cache: true
+          cache-dependency-path: |
+            proxy/go.sum
+            shared/go.sum
+      - name: Set up the Go workspace
+        if: env.GOWORK != 'off'
+        run: go work init ./proxy ./shared
+      - name: Use the released shared dependency
+        if: env.GOWORK == 'off'
+        working-directory: proxy
+        run: |
+          shared_version=$(go mod edit -json | jq -er '.Require[] | select(.Path == "git.overspace") | .Version')
+          go mod edit "-replace=git.overspace@$shared_version=github.com/git-overspace/shared@$shared_version"
+          go mod download git.overspace
+      - name: Build and archive
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          mkdir -p dist
+          binary=overproxy
+          archive="overproxy-${GOOS}-${GOARCH}"
+          if [[ "$GOOS" == windows ]]; then
+            binary+=.exe
+          fi
+          go -C proxy build -trimpath -ldflags="-s -w" -o "../dist/$binary" ./cmd
+          if [[ "$GOOS" == windows ]]; then
+            zip -j "dist/$archive.zip" "dist/$binary"
+          else
+            tar -C dist -czf "dist/$archive.tar.gz" "$binary"
+          fi
+      - name: Upload archives
+        uses: actions/upload-artifact@v7
+        with:
+          name: overproxy-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: overproxy-*
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum overproxy-* > SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes
+          fi
